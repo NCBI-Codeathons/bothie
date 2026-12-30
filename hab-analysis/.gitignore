@@ -1,0 +1,16 @@
+# Everything the analysis fetches or derives. The source -- Snakefile,
+# config.yml, conf/, hab-queries.csv, the scripts and tables/ -- is not here.
+raw-data/
+results/
+status/
+tool-status.txt
+logs-*.txt
+
+# leftovers from the earlier per-site/per-run analysis
+sigs/
+negctl/
+tblastx-bench/
+old-tables/
+conf-*.yml
+
+.snakemake/

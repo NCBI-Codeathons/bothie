@@ -19,14 +19,6 @@ These unexplored metagenomes contain novel unculturable microbes whose function 
 ## What is Bothie?
 Bothie is a pipeline that can be used for the identification of metagenomic samples with user-provided long queries such as viral, bacterial, fungal genomes and or biosynthetic gene clusters.
 
-### Real world application for bothie:
-+ Identifying toxin biosynthesis gene clusters in environmental water samples.
-+ Query - Microcystin BGC GenBank AF183401v1 : 64,534 bp
-+ Reference - Toxic Harmful Algal Bloom in the Saint Lucie Estuary: metagenome size 3,448,844 bp
-+ Method - sourmash
-+ Result - 56% similarity
-+ Conclusion - Positive control works.
-
 ## How to use Bothie
 
 1. [Install `conda`](https://bioconda.github.io/user/install.html#install-conda)
@@ -92,6 +84,98 @@ You can run all the tools on a small test data set with:
 ```
 ./extra/run-test.sh
 ```
+
+## Real world application: microcystin genes in a toxic algal bloom
+
+Can bothie tell whether a toxin's biosynthetic gene cluster is present in
+environmental water samples? This example searches shotgun metagenomes from
+the 2018 *Microcystis* bloom in Florida's St. Lucie River and Estuary for the
+microcystin synthetase (`mcy`) cluster, the genes that make the liver toxin
+microcystin. Every tool in the repo runs the same search on the same reads,
+alongside two negative controls, so the tools can be compared and each one's
+own found/not-found verdict can be checked against a known answer.
+
+**Query — microcystin biosynthetic gene cluster**
+
++ GenBank [`AF183408.1`](https://www.ncbi.nlm.nih.gov/nuccore/AF183408.1) : 63,626 bp
++ *Microcystis aeruginosa* PCC 7806, microcystin synthetase (`mcy`) gene cluster, complete sequence
+
+**Metagenome — St. Lucie River and Estuary, Florida, during the 2018 bloom**
+
++ BioProject [`PRJNA835523`](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA835523) — shotgun metagenomes of Florida's Indian River Lagoon
++ Four St. Lucie sites, all collected on 2018-08-23, while Lake Okeechobee discharges were carrying the *Microcystis* bloom down the river into the estuary
++ The sites run from freshwater river (salinity 0.17) to the brackish middle estuary (7.5)
++ 15 sequencing runs, 559,327,838 bp in total
+
+| Site | BioSample | Runs | Bases | Salinity | Chlorophyll | Location |
+| --- | --- | --- | --- | --- | --- | --- |
+| CCHH-01 | `SAMN28104730` | 3 | 116,973,901 | 0.17 | 17.2 | Upper South Fork St Lucie River |
+| CCHH-02 | `SAMN28104731` | 4 | 142,764,441 | 0.20 | n/a | Lower South Fork St Lucie River |
+| CCHH-03 | `SAMN28104732` | 3 | 134,643,557 | 1.6 | 19.8 | North Fork St Lucie River |
+| CCHH-04 | `SAMN28104729` | 5 | 164,945,939 | 7.5 | 5.43 | St. Lucie Middle Estuary |
+
+Run accessions: `SRR19109188`-`SRR19109191`, `SRR19109203`-`SRR19109205`,
+`SRR19109274`-`SRR19109276`, `SRR19109296`-`SRR19109298`, `SRR19109304`, `SRR19109305`
+
+**Controls** — the microcystin cluster is the positive control. SARS-CoV-2
+([`NC_045512.2`](https://www.ncbi.nlm.nih.gov/nuccore/NC_045512.2), 29,903 bp) is a
+biological negative: a real genome, with real sequence complexity, that has no reason to
+be in estuarine water. 10 kb of random sequence (`data/random-query.fa`) is a technical
+negative that nothing should match.
+
+**Methods** — all 15 runs are merged into one FASTA of 4,650,678 reads, so every tool
+reads byte-identical input. Every tool in the repo that installs searches it for all
+three queries, with sourmash 4.9.4 and metagraph 0.5.2:
+
++ `sourmash` — `sourmash sketch dna`, k=31, scaled=1000 (defaults)
++ `mash` — `mash sketch` + `mash screen`, k=31
++ `blastn` — `makeblastdb` + `blastn`, defaults
++ `metagraph` — `build` + `annotate` + `query`, k=31, `--min-kmers-fraction-label 0.5`
++ `tblastx` — `makeblastdb` + `tblastx`, defaults
++ `sourmash-protein` — `sourmash sketch translate`, k=10, scaled=200
++ `cmash`
+
+**Results** — containment of the query in the merged four-sample sketch, and the
+alignment and graph tools against the same reads
+
+| Query | Role | sourmash DNA | mash | blastn | metagraph | tblastx | sourmash-protein |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `AF183408.1` microcystin BGC | positive control | **55.74%** | 98.3% id, 592/1000 hashes | 500 HSPs, 27.3% of query | 35,798 k-mer matches | 3,135 HSPs ≥ 50, 37.4% of query | **67.57%** (96.2% ANI) |
+| `NC_045512.2` SARS-CoV-2 | biological negative control | 0.00% | 80.0% id, **1/1000** hashes | 0 HSPs | no label | 2 HSPs ≥ 50, 0.4% of query | 0.35% |
+| `random-query.fa` (random 10 kb) | technical negative control | 0.00% | no hit | 0 HSPs | no label | 0 HSPs ≥ 50 | 0.00% |
+
+**Conclusion** — the positive control works, in every tool that runs. About two thirds of
+the cluster's protein k-mers are present in the merged bloom metagenome at 96% ANI, more
+than half of its nucleotide 31-mers are there as well, and the alignment and graph tools
+agree. Both negative controls stay three orders of magnitude below that. The exact-k-mer
+methods (sourmash DNA, blastn, metagraph) reject SARS-CoV-2 outright; the approximate and
+translated ones return a small nonzero floor — one hash in 286 for protein k-mers, one in
+1000 for mash, a 39-amino-acid stretch for tblastx.
+
+**Caution** — Every tool gets both the positive control and the random negative right,
+but three of them — `sourmash-protein`, `mash` and `tblastx` — report SARS-CoV-2 as 
+*found*, off 0.35% containment, one shared hash in 1000, and two strong HSPs respectively.
+Their `do_query` rules test for "any hit at all" rather than a similarity threshold, 
+which results in the error. The sourmash rules also count result lines, so they only work
+against a sample with a single signature, as here. `metagraph`'s rule crashed on queries
+that matched nothing until fixed here.
+
+To reproduce, from the repo root in the `bothie` conda environment:
+
+```
+hab-analysis/fetch-data.py         # 268 MB of reads, merged into one FASTA
+cd hab-analysis && snakemake       # every tool, one at a time
+```
+
+The results and benchmark tables land in `hab-analysis/tables/`.
+
+> **Note on earlier text.** An earlier version of this section reported 56%
+> similarity with sourmash, and that figure is reproduced here: sourmash DNA at
+> its default settings (k=31, scaled=1000) finds **55.74%** of the microcystin
+> cluster's k-mers in the merged St. Lucie reads. That version cited GenBank
+> `AF183401v1`, which is off by one digit: `AF183401` is a *Caenorhabditis
+> elegans* mRNA of 4,165 bp, and the microcystin cluster is `AF183408.1`
+> (63,626 bp).
 
 ## Team
 
