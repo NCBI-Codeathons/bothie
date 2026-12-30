@@ -4,47 +4,72 @@
 Every tool reports something different -- containment, HSPs, mash identity,
 metagraph labels -- so this reduces each to two comparable things: the number
 the tool itself produced, and the yes/no verdict its `do_query` rule wrote to
-RESULT. Tools that were not run, or that failed, are reported as such rather
-than quietly left out.
+RESULT. Tools that were not run are reported as such rather than quietly left
+out.
 
-Every tool is driven by run-many-csv against the same merged-reads FASTA, so
-each leaves the same shape of output under <work>/results/outputs.<tool>/:
+The top-level Snakefile runs this after every successful run. It reads the
+same config files snakemake did, merged the same way (later files win, and
+dictionaries merge key by key), and the output layout the tool Snakefiles
+share:
 
-    results.1.N/        one per query: results.csv or results.tsv, and RESULT
-    logs/sample.1/      the prepare_sample benchmark
-    logs/1.N/           per-query prepare_query, execute_query, do_query
+    <outdir>/<tool>/results.<sample>.<query>/   results.csv or .tsv, RESULT
+    <outdir>/<tool>/logs/sample.<sample>/       prepare_sample benchmark
+    <outdir>/<tool>/logs/query.<query>/         prepare_query benchmark
+    <outdir>/<tool>/logs/<sample>.<query>/      execute_query, do_query
 
-The folders come from whoever calls this -- the Snakefile passes its own --
-and config.yml supplies only the queries, the controls and the tool list. Like
-the Snakefile, it runs from the repo root:
+To rebuild the tables by hand, from the repo root:
 
-    hab-analysis/make-comparison-tables.py --work hab-analysis \
-        --tables hab-analysis/tables --config hab-analysis/config.yml
+    hab-analysis/make-comparison-tables.py defaults.yml hab-analysis/hab-config.yml
 """
 import argparse
 import csv
+import gzip
 import os
 
 import yaml
 
 p = argparse.ArgumentParser()
-p.add_argument('--work', required=True,
-               help="where the tools' output directories are")
-p.add_argument('--tables', required=True, help='where to write the tables')
-p.add_argument('--config', default='hab-analysis/config.yml',
-               help='the queries, the controls and the tool list')
+p.add_argument('configs', nargs='+',
+               help='config files, in the order snakemake loaded them')
+p.add_argument('--tables', help='where to write the tables '
+               "(default: the config's `tables`, else <outdir>/tables)")
 args = p.parse_args()
 
-config = yaml.safe_load(open(args.config))
-W = args.work
-T = args.tables
-THRESHOLD = float(config['bitscore_threshold'])
-QUERIES = config['queries']
-TOOLS = config['tools']
 
-# how to recognise each query in the path run-many-csv recorded: its file name
-STEM = {name: os.path.basename(q['file']).rsplit('.', 1)[0]
-        for name, q in QUERIES.items()}
+def merge(base, new):
+    """snakemake's rule: dictionaries merge key by key, anything else is
+    replaced."""
+    for k, v in new.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            merge(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
+config = {}
+for path in args.configs:
+    merge(config, yaml.safe_load(open(path)) or {})
+
+OUTDIR = config.get('outdir', 'outputs')
+T = args.tables or config.get('tables') or f'{OUTDIR}/tables'
+SAMPLES = list(config['samples'])
+QUERIES = config['queries']
+TOOLS = list(config['tools'])
+CONTROLS = config.get('controls', {})
+
+# blast HSPs at or above this bitscore count as strong; the same threshold
+# tblastx/Snakefile uses for its verdict
+THRESHOLD = 50.0
+
+
+def fasta_length(path):
+    opener = gzip.open if path.endswith('.gz') else open
+    with opener(path, 'rt') as fp:
+        return sum(len(line.strip()) for line in fp if not line.startswith('>'))
+
+
+QUERY_LENGTH = {q: fasta_length(f) for q, f in QUERIES.items()}
 
 
 def md_table(rows, cols, headers):
@@ -53,40 +78,6 @@ def md_table(rows, cols, headers):
     for r in rows:
         out.append('| ' + ' | '.join(str(r.get(c, '')) for c in cols) + ' |')
     return '\n'.join(out)
-
-
-def status(tool):
-    """ok / failed / not run, from what the workflow recorded."""
-    path = f'{W}/tool-status.txt'
-    if os.path.exists(path):
-        for line in open(path):
-            name, _, state = line.partition(' ')
-            if name == tool:
-                return state.strip()
-    return 'not run'
-
-
-def query_dirs(tool):
-    """query name -> its results directory, from run-many-csv's output CSV."""
-    csvpath = f'{W}/results/run-many-{tool}.csv'
-    parent = f'{W}/results/outputs.{tool}'
-    if not os.path.exists(csvpath) or not os.path.isdir(parent):
-        return {}
-    out = {}
-    with open(csvpath) as fp:
-        for row in csv.DictReader(fp):
-            for name, stem in STEM.items():
-                if stem in row['query']:
-                    # the CSV recorded the path before run_many renamed the
-                    # directory, so keep the leaf and rebuild the rest
-                    out[name] = os.path.join(
-                        parent, os.path.basename(row['results_dir']))
-    return out
-
-
-def verdict_of(d):
-    path = f'{d}/RESULT'
-    return open(path).read().strip() if os.path.exists(path) else None
 
 
 def rows_of(path, delimiter=','):
@@ -137,80 +128,87 @@ def blast_value(d, q):
     for r in strong:
         lo, hi = sorted((int(r[6]), int(r[7])))
         covered.update(range(lo, hi + 1))
-    pct = 100.0 * len(covered) / QUERIES[q]['length']
+    pct = 100.0 * len(covered) / QUERY_LENGTH[q]
     return f'{len(strong):,} of {len(hsps):,}; {pct:.1f}% of query covered'
 
 
-VALUE = {'sourmash-protein': sourmash_value,
-         'sourmash-dna': sourmash_value,
-         'mash': mash_value,
-         'cmash': cmash_value,
-         'metagraph': metagraph_value,
-         'blastn': blast_value,
-         'tblastx': blast_value}
-RESULT_FILE = {'blastn': 'results.tsv', 'tblastx': 'results.tsv'}
+# tool directory -> (how its number is labelled, how to read it, its output)
+READ = {
+    'sourmash-protein': ('containment', sourmash_value, 'results.csv'),
+    'sourmash': ('containment', sourmash_value, 'results.csv'),
+    'mash': ('screen identity', mash_value, 'results.csv'),
+    'cmash': ('containment index', cmash_value, 'results.csv'),
+    'metagraph': ('labels matched', metagraph_value, 'results.csv'),
+    'blastn': (f'HSPs (bitscore >= {THRESHOLD:g})', blast_value, 'results.tsv'),
+    'tblastx': (f'HSPs (bitscore >= {THRESHOLD:g})', blast_value,
+                'results.tsv'),
+}
 SAID = {'1': 'found', '0': 'not found'}
 
 rows = []
-for tool, t in TOOLS.items():
-    dirs = query_dirs(tool)
-    for name, q in QUERIES.items():
-        d = dirs.get(name)
-        resfile = RESULT_FILE.get(tool, 'results.csv')
-        if not d or not os.path.exists(f'{d}/{resfile}'):
-            value, verdict = 'not run', status(tool)
-        else:
-            value = VALUE[tool](d, name)
-            verdict = verdict_of(d) or 'not run'
-        rows.append(dict(
-            tool=tool, measure=t['measure'], query=name, role=q['role'],
-            value=value, verdict=SAID.get(verdict, verdict),
-            correct=('' if verdict not in SAID
-                     else ('yes' if SAID[verdict] == q['expect'] else 'NO'))))
+for tool in TOOLS:
+    measure, value_of, resfile = READ[tool]
+    for sample in SAMPLES:
+        for q in QUERIES:
+            d = f'{OUTDIR}/{tool}/results.{sample}.{q}'
+            ctl = CONTROLS.get(q, {})
+            if os.path.exists(f'{d}/RESULT'):
+                value = value_of(d, q)
+                verdict = SAID.get(open(f'{d}/RESULT').read().strip(), '?')
+            else:
+                value, verdict = 'not run', 'not run'
+            correct = ''
+            if 'expect' in ctl and verdict in SAID.values():
+                correct = 'yes' if verdict == ctl['expect'] else 'NO'
+            rows.append(dict(tool=tool, measure=measure, sample=sample,
+                             query=q, role=ctl.get('role', ''), value=value,
+                             verdict=verdict, correct=correct))
 
 # ---------------------------------------------------------------------------
 # results table
 # ---------------------------------------------------------------------------
 os.makedirs(T, exist_ok=True)
 with open(f'{T}/comparison-results.csv', 'w', newline='') as fp:
-    w = csv.DictWriter(fp, fieldnames=['tool', 'measure', 'query', 'role',
-                                       'value', 'verdict', 'correct'])
+    w = csv.DictWriter(fp, fieldnames=['tool', 'measure', 'sample', 'query',
+                                       'role', 'value', 'verdict', 'correct'])
     w.writeheader()
     w.writerows(rows)
 
-lines = ['# bothie HAB analysis -- every tool, one table', '',
-         'Every tool, every control, over the same St. Lucie reads',
-         '(559,327,838 bp) as a single merged FASTA. `What the tool reported` '
-         "is each tool's",
-         'own measure; `RESULT` is the verdict its `do_query` rule wrote, and '
-         '`right?`',
-         'compares that verdict to what the control should produce -- found '
-         'for the',
-         'positive, not found for both negatives.', '']
+lines = ['# bothie -- every tool, one table', '',
+         f"Every tool against every query, for sample(s) {', '.join(SAMPLES)}. "
+         "`What the tool reported` is each tool's own measure; `RESULT` is the "
+         'verdict its `do_query` rule wrote, and `right?` compares that '
+         'verdict to what the control should produce.', '']
 
-for name, q in QUERIES.items():
-    lines += [f"## {name} — {q['role']}", '', q['about'].strip(), '']
-    disp = [dict(tool=f"`{r['tool']}`", measure=r['measure'], value=r['value'],
-                 verdict=r['verdict'], correct=r['correct'] or '—')
-            for r in rows if r['query'] == name]
-    lines += [md_table(disp, ['tool', 'measure', 'value', 'verdict',
+for q in QUERIES:
+    ctl = CONTROLS.get(q, {})
+    head = f"## {q}" + (f" — {ctl['role']}" if 'role' in ctl else '')
+    lines += [head, '']
+    if 'about' in ctl:
+        lines += [ctl['about'].strip(), '']
+    disp = [dict(tool=f"`{r['tool']}`", sample=r['sample'],
+                 measure=r['measure'], value=r['value'], verdict=r['verdict'],
+                 correct=r['correct'] or '—')
+            for r in rows if r['query'] == q]
+    lines += [md_table(disp, ['tool', 'sample', 'measure', 'value', 'verdict',
                               'correct'],
-                       ['Tool', 'Measure', 'What the tool reported', 'RESULT',
-                        'right?']), '']
+                       ['Tool', 'Sample', 'Measure', 'What the tool reported',
+                        'RESULT', 'right?']), '']
 
 bad = [r for r in rows if r['correct'] == 'NO']
 lines += ['## Verdicts that are wrong', '']
 if bad:
-    disp = [dict(tool=f"`{r['tool']}`", query=r['query'], role=r['role'],
-                 value=r['value'], verdict=r['verdict'],
-                 expected=QUERIES[r['query']]['expect']) for r in bad]
-    lines += [md_table(disp, ['tool', 'query', 'role', 'value', 'verdict',
-                              'expected'],
-                       ['Tool', 'Query', 'Role', 'What the tool reported',
-                        'RESULT said', 'should be']), '',
+    disp = [dict(tool=f"`{r['tool']}`", sample=r['sample'], query=r['query'],
+                 role=r['role'], value=r['value'], verdict=r['verdict'],
+                 expected=CONTROLS[r['query']]['expect']) for r in bad]
+    lines += [md_table(disp, ['tool', 'sample', 'query', 'role', 'value',
+                              'verdict', 'expected'],
+                       ['Tool', 'Sample', 'Query', 'Role',
+                        'What the tool reported', 'RESULT said',
+                        'should be']), '',
               'In each case the measurement itself is fine and the decision '
-              'rule is what',
-              'fails. Read the measurement column, not `RESULT`.', '']
+              'rule is what fails. Read the measurement column, not `RESULT`.',
+              '']
 else:
     lines += ['None.', '']
 
@@ -218,9 +216,8 @@ open(f'{T}/comparison-results.md', 'w').write('\n'.join(lines))
 
 
 # ---------------------------------------------------------------------------
-# benchmarks, from snakemake's own benchmark files. run-many-csv gives every
-# sample and every query its own log directory, so each stage is recorded
-# separately instead of the last query overwriting the rest.
+# benchmarks, from snakemake's own benchmark files: one per sample, one per
+# query and one per sample-query pair, so no stage overwrites another.
 # ---------------------------------------------------------------------------
 def seconds(path):
     if not os.path.exists(path):
@@ -242,60 +239,43 @@ def span(values):
 
 bench = []
 for tool in TOOLS:
-    logs = f'{W}/results/outputs.{tool}/logs'
-    if not os.path.isdir(logs):
-        bench.append(dict(tool=tool, step='—', seconds='—',
-                          source=status(tool)))
-        continue
-    qdirs = sorted(d for d in os.listdir(logs) if d.startswith('1.'))
-    stages = [('install software',
-               [f'{logs}/install/install_software.benchmark']),
-              ('database prep', [f'{logs}/sample.1/prepare_sample.benchmark']),
-              ('query prep', [f'{logs}/{d}/prepare_query.benchmark'
-                              for d in qdirs]),
-              ('search', [f'{logs}/{d}/execute_query.benchmark'
-                          for d in qdirs]),
-              ('verdict', [f'{logs}/{d}/do_query.benchmark' for d in qdirs])]
-    found = False
-    for label, paths in stages:
-        s = span(seconds(path) for path in paths)
-        if s is not None:
-            found = True
-            bench.append(dict(tool=tool, step=label, seconds=s,
-                              source='snakemake benchmark'))
-    if not found:
-        # output from before run-many-csv gave each query its own log
-        # directory: the benchmarks are all in logs/, each overwritten by the
-        # query after it, so there is nothing comparable to report
-        bench.append(dict(tool=tool, step='—', seconds='—',
-                          source='no per-query logs; re-run this tool'))
+    logs = f'{OUTDIR}/{tool}/logs'
+    for sample in SAMPLES:
+        pairs = [f'{logs}/{sample}.{q}' for q in QUERIES]
+        stages = [
+            ('database prep', [f'{logs}/sample.{sample}/prepare_sample.benchmark']),
+            ('query prep', [f'{logs}/query.{q}/prepare_query.benchmark'
+                            for q in QUERIES]),
+            ('search', [f'{d}/execute_query.benchmark' for d in pairs]),
+            ('verdict', [f'{d}/do_query.benchmark' for d in pairs]),
+        ]
+        found = False
+        for label, paths in stages:
+            s = span(seconds(path) for path in paths)
+            if s is not None:
+                found = True
+                bench.append(dict(tool=tool, sample=sample, step=label,
+                                  seconds=s))
+        if not found:
+            bench.append(dict(tool=tool, sample=sample, step='not run',
+                              seconds='—'))
 
 with open(f'{T}/comparison-benchmarks.csv', 'w', newline='') as fp:
-    w = csv.DictWriter(fp, fieldnames=['tool', 'step', 'seconds', 'source'])
+    w = csv.DictWriter(fp, fieldnames=['tool', 'sample', 'step', 'seconds'])
     w.writeheader()
     w.writerows(bench)
 
-blines = ['# bothie HAB analysis -- every tool, timings', '',
-          'The same 559,327,838 bp of reads, as one merged FASTA, for every '
-          'tool, one job at',
-          'a time (`snakemake -j 1`). `database prep` is the one-time cost of '
-          'indexing or',
-          'sketching the reads, amortised over every later query; `search` is '
-          'one query',
-          'against it, given as a range over the three controls where they '
-          'differ.', '',
-          'These all come from snakemake `benchmark:` files. run-many-csv '
-          'gives each sample',
-          'and each query its own log directory, so no stage is overwritten by '
-          'the query',
-          'that follows it.', '',
-          md_table(bench, ['tool', 'step', 'seconds', 'source'],
-                   ['Tool', 'Step', 'Seconds', 'Source']), '',
+blines = ['# bothie -- every tool, timings', '',
+          '`database prep` is the one-time cost of indexing or sketching a '
+          'sample, amortised over every later query; `search` is one query '
+          'against it, given as a range over the queries where they differ. '
+          'All come from snakemake `benchmark:` files; they are comparable '
+          'only when the run used one core (the default profile does).', '',
+          md_table(bench, ['tool', 'sample', 'step', 'seconds'],
+                   ['Tool', 'Sample', 'Step', 'Seconds']), '',
           'Peak memory is not reported: snakemake measures it through psutil, '
-          'which does',
-          'not return resident set size for a child process on macOS, so every '
-          'run',
-          'records 0.', '']
+          'which does not return resident set size for a child process on '
+          'macOS, so every run records 0.', '']
 open(f'{T}/comparison-benchmarks.md', 'w').write('\n'.join(blines))
 
 print(f'wrote {T}/comparison-results.csv  ({len(rows)} rows)')

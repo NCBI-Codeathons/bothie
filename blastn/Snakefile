@@ -1,74 +1,73 @@
-# load stuff from config
-SAMPLES=config.get('metagenome_files', [])
-QUERY=config.get('query_file', '')
+import os
 
 # maybe bitscore?
-#ksize = config.get('ksize', 'unset')
-#scaled = config.get('scaled', 'unset')
 
-# this sets LOG_DIR, RESULTS_DIR, SAMPLE_PREP, and QUERY_PREP
+# this sets SAMPLES, QUERIES, and the prep, results and log paths
 include: '../common.snakefile'
+
+
+rule all:
+    input: all_results()
+    default_target: True
+
 
 ###
 ### actual rules to run something
 ###
 
 rule prepare_sample:
-    output: directory(SAMPLE_PREP)
+    input: sample_files
+    output:
+        fa = f"{SAMPLE_PREP}/data.fa",
+        db = f"{SAMPLE_PREP}/blastdb.ndb",
     conda: "../conf/env/blast2.yml"
-    log: f"{LOG_DIR}/prepare_sample.log"
-    benchmark: f"{LOG_DIR}/prepare_sample.benchmark"
+    log: f"{SAMPLE_LOG}/prepare_sample.log"
+    benchmark: f"{SAMPLE_LOG}/prepare_sample.benchmark"
     shell: """
-       rm -fr {output}
-       mkdir -p {output}
        # uncompress or just copy
-       gunzip -c {SAMPLES} > {output}/data.fa || \
-           cat {SAMPLES} > {output}/data.fa
-       makeblastdb -in {output}/data.fa -out {output}/blastdb -dbtype nucl 2> {log}
+       gunzip -c {input} > {output.fa} || \
+           cat {input} > {output.fa}
+       makeblastdb -in {output.fa} -out $(dirname {output.db})/blastdb -dbtype nucl 2> {log}
     """
 
 rule prepare_query:
-    output: directory(QUERY_PREP)
+    input: query_file
+    output: f"{QUERY_PREP}/query.fa"
     conda: "../conf/env/blast2.yml"
-    params:
-        name = os.path.basename(QUERY)
-    log: f"{LOG_DIR}/prepare_query.log"
-    benchmark: f"{LOG_DIR}/prepare_query.benchmark"
+    log: f"{QUERY_LOG}/prepare_query.log"
+    benchmark: f"{QUERY_LOG}/prepare_query.benchmark"
     shell: """
-       rm -fr {output}
-       mkdir -p {output}
-       gunzip -c {QUERY} > {output}/query.fa || \
-           cat {QUERY} > {output}/query.fa
+       gunzip -c {input} > {output} || \
+           cat {input} > {output}
     """
 
 rule execute_query_command:
     input:
         query = f"{QUERY_PREP}/query.fa",
         db = f"{SAMPLE_PREP}/blastdb.ndb",
-    output: directory(RESULTS_DIR)
+    output: f"{RESULTS_DIR}/results.tsv"
     conda: "../conf/env/blast2.yml"
     log: f"{LOG_DIR}/execute_query.log"
     benchmark: f"{LOG_DIR}/execute_query.benchmark"
     shell: """
-       rm -fr {output}
-       mkdir -p {output}
-       blastn -db {SAMPLE_PREP}/blastdb -query {input.query} \
-              -outfmt 6 -out {output}/results.tsv 2> {log}
+       blastn -db $(dirname {input.db})/blastdb -query {input.query} \
+              -outfmt 6 -out {output} 2> {log}
     """
 
 rule do_query:
     message: "Run query and evaluate if it found it, or not."
-    input: dir=RESULTS_DIR
+    input: f"{RESULTS_DIR}/results.tsv"
+    output: f"{RESULTS_DIR}/RESULT"
     benchmark: f"{LOG_DIR}/do_query.benchmark"
     run:
-        with open(input.dir + '/results.tsv', "rt") as fp:
+        with open(input[0], "rt") as fp:
             lines = fp.readlines()
 
-            # victory condition for blast2 - two lines in file :)
+            # victory condition for blast2 - any HSP at all
             found = False
             if len(lines):
                 found = True
-        with open(input.dir + '/RESULT', 'wt') as fp:
+        with open(output[0], 'wt') as fp:
             if found:
                 fp.write('1\n')
             else:
@@ -76,8 +75,8 @@ rule do_query:
 
 rule install_software:
     conda: "../conf/env/blast2.yml"
-    log: f"{LOG_DIR}/install_software.log"
-    benchmark: f"{LOG_DIR}/install_software.benchmark"
+    log: f"{INSTALL_LOG}/install_software.log"
+    benchmark: f"{INSTALL_LOG}/install_software.benchmark"
     shell: """
        blastn -help 2> {log}
     """

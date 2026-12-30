@@ -1,29 +1,26 @@
 #!/usr/bin/env python3
 """Fetch everything the HAB analysis reads: run metadata, reads, and the query.
 
-One-time setup, shared by run-hab-analysis.sh and Snakefile so there is a single
-implementation. Safe to re-run, and cheap: the ENA lookup, the query fetch and
+One-time setup, before running the top-level Snakefile with
+hab-analysis/hab-config.yml. Safe to re-run, and cheap: the ENA lookup, the query fetch and
 the merge are skipped when their files are already there, and a read file is
 downloaded only if it is missing or its size does not match what ENA reports.
 
-Nothing else the analysis needs is written here: hab-queries.csv and the
-per-tool configs under conf/ do not depend on anything fetched, so they are
-checked in.
-
-Writes, under the raw-data directory:
+Writes, under hab-analysis/raw-data/:
     runs.tsv              ENA run metadata for the four BioSamples
-    data/*.fastq.gz       the reads (~5 GB)
+    data/*.fastq.gz       the reads (268 MB)
     data/<acc>.fasta      the positive-control query
-    reads-fasta/all4.fa   every read file merged into one FASTA (~660 MB)
+    reads-fasta/all4.fa   every read file merged into one FASTA (693 MB)
     data/.reads-complete  marker, written last, once all of the above is done
 
 The merged FASTA is what every tool reads: makeblastdb cannot read FASTQ, and
 handing every tool the same file keeps the input byte-identical across tools.
 
-What to fetch, and where to put it, comes from config.yml -- the same file the
-workflow reads.
+Where the merged reads and the query go comes from hab-config.yml -- the same
+file the workflow reads -- so the two cannot disagree: the merged FASTA is its
+one sample, and the query to download is the control with an `accession`.
 
-Usage: fetch-data.py [--config config.yml] [--raw DIR]
+Usage: fetch-data.py [--config hab-analysis/hab-config.yml]
 """
 import argparse
 import csv
@@ -37,7 +34,7 @@ import yaml
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # This script lives in bothie/hab-analysis. Run from the repo root, as the
-# workflow is, so that the relative paths in config.yml mean the same thing
+# workflow is, so that the relative paths in hab-config.yml mean the same thing
 # here as they do there.
 os.chdir(os.path.dirname(HERE))
 
@@ -51,23 +48,25 @@ ENA = 'https://www.ebi.ac.uk/ena/portal/api/filereport'
 EFETCH = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi'
 
 p = argparse.ArgumentParser()
-p.add_argument('--config', default=os.path.join(HERE, 'config.yml'),
+p.add_argument('--config', default='hab-analysis/hab-config.yml',
                help='the analysis config (default: %(default)s)')
-p.add_argument('--raw', help='raw-data directory, overriding the config')
 args = p.parse_args()
 
 config = yaml.safe_load(open(args.config))
-# everything fetched lives under `raw`, so that the one directory holding
-# gigabytes is the one directory that is nothing but downloaded data
-RAW = args.raw or config['raw']
+# everything fetched lives here, so that the one directory holding hundreds of
+# megabytes is the one directory that is nothing but downloaded data
+RAW = 'hab-analysis/raw-data'
 RUNS = f'{RAW}/runs.tsv'
-READS_FA = config['sample'].format(raw=RAW)
 MARKER = f'{RAW}/data/.reads-complete'
+
+# the merged reads are the config's one sample
+(READS_FA,) = config['samples'].values()
 
 # the one query that has to be downloaded; the two negative controls ship with
 # the repo, so they have no accession and nothing to fetch
-FETCH = [(q['accession'], q['file'].format(raw=RAW))
-         for q in config['queries'].values() if q.get('accession')]
+FETCH = [(ctl['accession'], config['queries'][name])
+         for name, ctl in config.get('controls', {}).items()
+         if ctl.get('accession')]
 
 os.makedirs(f'{RAW}/data', exist_ok=True)
 os.makedirs(os.path.dirname(READS_FA), exist_ok=True)

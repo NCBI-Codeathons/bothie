@@ -1,41 +1,79 @@
-# don't change these :)
-SAMPLE_PREP = config['sample_prep_dir']
-QUERY_PREP = config.get('query_prep_dir', '')
-RESULTS_DIR = config.get('results_dir', '')
-LOG_DIR = config['log_dir']
+# Config:
+#   samples:  name -> the file, or list of files, making up that sample
+#   queries:  name -> the query file
+#   outdir:   where everything is written (default: outputs)
+import os
+import re
+import sys
+
+OUTDIR = config.get('outdir', 'outputs')
+SAMPLES = config.get('samples', {})
+QUERIES = config.get('queries', {})
+
+# path patterns
+SAMPLE_PREP = f'{OUTDIR}/prep.sample.{{sample}}'
+QUERY_PREP = f'{OUTDIR}/prep.query.{{query}}'
+RESULTS_DIR = f'{OUTDIR}/results.{{sample}}.{{query}}'
+
+# one log directory per sample, per query, and per sample-query pair
+SAMPLE_LOG = f'{OUTDIR}/logs/sample.{{sample}}'
+QUERY_LOG = f'{OUTDIR}/logs/query.{{query}}'
+LOG_DIR = f'{OUTDIR}/logs/{{sample}}.{{query}}'
+INSTALL_LOG = f'{OUTDIR}/logs/install'
+
+
+def sample_files(w):
+    """The file or files that make up one sample."""
+    files = SAMPLES[w.sample]
+    return [files] if isinstance(files, str) else list(files)
+
+
+def query_file(w):
+    return QUERIES[w.query]
+
+
+def all_results():
+    """Every sample against every query -- the usual default target."""
+    return expand(f'{RESULTS_DIR}/RESULT',
+                  sample=list(SAMPLES), query=list(QUERIES))
+
 
 ###
 ### check configuration
 ###
 
-print("Checking configuration...", file=sys.stderr)
+print('Checking configuration...', file=sys.stderr)
 
 do_fail = False
 
-SAMPLES = [ x.strip() for x in SAMPLES ]
-SAMPLES = [ x for x in SAMPLES if x ]
-
 if not SAMPLES:
-    print("No files in 'metagenome_files' in the config?", file=sys.stderr)
+    print("No 'samples' in the config?", file=sys.stderr)
+    do_fail = True
+if not QUERIES:
+    print("No 'queries' in the config?", file=sys.stderr)
     do_fail = True
 
-print('QUERY is:', (QUERY,), file=sys.stderr)
-#if not QUERY:
-#    print("No 'query' in the config?", file=sys.stderr)
-#    do_fail = True
+for name in SAMPLES:
+    for f in sample_files(type('w', (), {'sample': name})):
+        if not os.path.exists(f):
+            print(f"sample '{name}': file '{f}' does not exist.",
+                  file=sys.stderr)
+            do_fail = True
 
-for sample in SAMPLES:
-    if not os.path.exists(sample):
-        print(f"metagenome file '{sample}' does not exist.", file=sys.stderr)
+for name, f in QUERIES.items():
+    if not os.path.exists(f):
+        print(f"query '{name}': file '{f}' does not exist.", file=sys.stderr)
         do_fail = True
-
-#if not os.path.exists(QUERY):
-#    print(f"query file '{QUERY}' does not exist.", file=sys.stderr)
-#    do_fail = True
 
 if do_fail:
     print('Snakefile config checks FAILED.', file=sys.stderr)
     sys.exit(-1)
 
-print("Configuration PASSED!", file=sys.stderr)
+print(f'Configuration PASSED: {len(SAMPLES)} sample(s), '
+      f'{len(QUERIES)} quer(y/ies).', file=sys.stderr)
 
+
+# names are used in paths, so keep them to something path-safe
+wildcard_constraints:
+    sample='|'.join(re.escape(s) for s in SAMPLES),
+    query='|'.join(re.escape(q) for q in QUERIES),

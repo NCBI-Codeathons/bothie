@@ -4,3 +4,4 @@ outputs.*
 
 # editor settings
 .vscode/
+test-outputs/

@@ -1,0 +1,46 @@
+# The HAB analysis for the top-level bothie Snakefile: every tool against the
+# merged St. Lucie reads. Tool parameters come from defaults.yml at the repo
+# root; this file adds the samples and queries. Run from the repo root:
+#
+#   snakemake --configfile hab-analysis/hab-config.yml      # every tool
+#   snakemake sourmash_protein sourmash mash metagraph blastn tblastx \
+#       --configfile hab-analysis/hab-config.yml            # all but cmash
+#
+# Paths are relative to the repo root. Fetch the reads first with
+# hab-analysis/fetch-data.py.
+
+outdir: hab-analysis/outputs
+
+# name -> the file, or list of files, making up that sample
+samples:
+  all4: hab-analysis/raw-data/reads-fasta/all4.fa
+
+# name -> the query file
+queries:
+  microcystin_BGC: hab-analysis/raw-data/data/AF183408.1.fasta   # positive
+  sars_cov2: data/sc2-data/NC_045512.fasta                       # negative (biological)
+  random_10kb: data/random-query.fa                              # negative (technical)
+
+# where make-comparison-tables.py writes its tables (default: <outdir>/tables)
+tables: hab-analysis/tables
+
+# What each query should give, for the comparison tables. A query with no
+# entry here is still tabulated, just without a right/wrong column.
+controls:
+  microcystin_BGC:
+    accession: AF183408.1   # fetch-data.py downloads it from NCBI
+    role: positive
+    expect: found
+    about: >-
+      microcystin synthetase (mcy) cluster of Microcystis aeruginosa PCC 7806,
+      GenBank AF183408.1, downloaded by fetch-data.py
+  sars_cov2:
+    role: negative (biological)
+    expect: not found
+    about: >-
+      SARS-CoV-2, NC_045512.2 -- a real genome, with real sequence complexity,
+      that has no business being in estuarine water
+  random_10kb:
+    role: negative (technical)
+    expect: not found
+    about: 10 kb of random sequence -- nothing should match it at all

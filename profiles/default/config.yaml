@@ -1,0 +1,17 @@
+# Workflow profile for the top-level Snakefile. Snakemake picks this up
+# automatically (profiles/default next to the Snakefile).
+
+# every tool rule declares its own conda environment
+use-conda: true
+
+# One job at a time, the way run-many-csv runs: with more, the tools run side
+# by side and their benchmark numbers stop being comparable. Override with
+# --cores N when you only want the answers.
+cores: 1
+
+# The default ILP scheduler needs the CBC solver through pulp, which is broken
+# in the bothie conda environment ("PulpSolverError: ... cbc").
+scheduler: greedy
+
+# a tool that fails (cmash, currently) should not stop the others
+keep-going: true
