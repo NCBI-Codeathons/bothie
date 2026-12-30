@@ -57,7 +57,7 @@ rule execute_query_command:
         rm -fr {output}
         mkdir -p {output}
 
-        metagraph_{molecule} query -i {input.graph} -a {input.colors} --discovery-fraction {minfrac} {QUERY} > {output}/results.csv  2> {log}
+        metagraph_{molecule} query -i {input.graph} -a {input.colors} --min-kmers-fraction-label {minfrac} {QUERY} > {output}/results.csv  2> {log}
     """
 
 rule do_query:
@@ -71,8 +71,10 @@ rule do_query:
             # TSV, third colum of first row is nonempty
             found = False
             assert len(lines) == 1, "output should have exactly one line"
-            line = lines[0].split('\t')
-            match_name = line[2]
+            line = lines[0].rstrip('\n').split('\t')
+            # a query that matched no label has only '<id>\t<name>' and no
+            # third field at all, so indexing it directly raises IndexError
+            match_name = line[2] if len(line) > 2 else ''
             if match_name.strip():
                 found = True
 
