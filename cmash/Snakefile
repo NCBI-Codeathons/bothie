@@ -15,37 +15,42 @@ rule all:
 
 rule prepare_sample:
     input: sample_files
-    output:
-        paths = f"{SAMPLE_PREP}/reference_paths.txt",
-        db = f"{SAMPLE_PREP}/sample.h5",
+    output: touch(f"{SAMPLE_PREP}/.prepared")
     conda: "../conf/env/cmash.yml"
     log: f"{SAMPLE_LOG}/prepare_sample.log"
     benchmark: f"{SAMPLE_LOG}/prepare_sample.benchmark"
     shell: """
-        printf '%s\\n' {input} > {output.paths}
-        MakeDNADatabase.py {output.paths} {output.db} 2> {log}
+        # cmash streams the sample at query time, like mash screen
+        echo "nothing to build" > {log}
     """
 
 rule prepare_query:
     input: query_file
-    output: f"{QUERY_PREP}/query"
+    output:
+        paths = f"{QUERY_PREP}/reference_paths.txt",
+        db = f"{QUERY_PREP}/query.h5",
     conda: "../conf/env/cmash.yml"
     log: f"{QUERY_LOG}/prepare_query.log"
     benchmark: f"{QUERY_LOG}/prepare_query.benchmark"
     shell: """
-       cp {input} {output}
+        # cmash reports how much of each database entry is contained in the
+        # streamed file, so the query is the database and the sample is streamed
+        printf '%s\\n' {input} > {output.paths}
+        MakeDNADatabase.py {output.paths} {output.db} 2> {log}
     """
 
 rule execute_query:
     input:
-        query = f"{QUERY_PREP}/query",
-        sample = f"{SAMPLE_PREP}/sample.h5",
+        query = f"{QUERY_PREP}/query.h5",
+        prepared = f"{SAMPLE_PREP}/.prepared",
+        sample = sample_files,
     output: f"{RESULTS_DIR}/results.csv"
     log: f"{LOG_DIR}/execute_query.log"
     benchmark: f"{LOG_DIR}/execute_query.benchmark"
     conda: "../conf/env/cmash.yml"
     shell: """
-       QueryDNADatabase.py {input.query} {input.sample} {output} 2> {log}
+       # QueryDNADatabase.py reads a single sample file
+       QueryDNADatabase.py {input.sample} {input.query} {output} 2> {log}
     """
 
 rule do_query:

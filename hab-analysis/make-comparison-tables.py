@@ -104,14 +104,17 @@ def mash_value(d, q):
 
 def metagraph_value(d, q):
     lines = rows_of(f'{d}/results.csv', '\t')
-    # a matched label looks like '<path/to/sample.fa>:35798', the number being
-    # query k-mers found in that label; no match means no third field at all
+    # a matched label is the sample's path; metagraph 0.5 adds the number of
+    # query k-mers found in it ('<path/to/sample.fa>:35798') and 0.2 does not.
+    # No match means no third field at all.
     label = lines[0][2].strip() if lines and len(lines[0]) > 2 else ''
     if not label:
         return 'none'
-    path, _, n = label.rpartition(':')
+    path, sep, n = label.rpartition(':')
+    if not (sep and n.isdigit()):
+        path, n = label, ''
     name = os.path.basename(path.strip('<>'))
-    return f'{name}, {int(n):,} k-mer matches' if n.isdigit() else name
+    return f'{name}, {int(n):,} k-mer matches' if n else f'{name} matched'
 
 
 def cmash_value(d, q):
