@@ -219,22 +219,27 @@ open(f'{T}/comparison-results.md', 'w').write('\n'.join(lines))
 # benchmarks, from snakemake's own benchmark files: one per sample, one per
 # query and one per sample-query pair, so no stage overwrites another.
 # ---------------------------------------------------------------------------
-def seconds(path):
+def measure(path, column):
+    """One column of a benchmark file: `s` for wall-clock seconds, `max_rss`
+    for peak resident memory in MB. None if the file or value is missing, or
+    if memory reads 0 (psutil cannot measure it on macOS)."""
     if not os.path.exists(path):
         return None
     with open(path) as fp:
-        fp.readline()
-        first = fp.readline().strip().split('\t')
-    return float(first[0]) if first and first[0] else None
+        rows = list(csv.DictReader(fp, delimiter='\t'))
+    try:
+        v = float(rows[0][column])
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+    return None if column == 'max_rss' and v == 0 else v
 
 
-def span(values):
+def span(values, fmt='.2f'):
     vals = [v for v in values if v is not None]
     if not vals:
         return None
-    if len(set(round(v, 1) for v in vals)) == 1:
-        return f'{min(vals):.2f}'
-    return f'{min(vals):.2f}–{max(vals):.2f}'
+    lo, hi = format(min(vals), fmt), format(max(vals), fmt)
+    return lo if lo == hi else f'{lo}–{hi}'
 
 
 bench = []
@@ -251,31 +256,32 @@ for tool in TOOLS:
         ]
         found = False
         for label, paths in stages:
-            s = span(seconds(path) for path in paths)
+            s = span(measure(path, 's') for path in paths)
             if s is not None:
                 found = True
+                mb = span((measure(path, 'max_rss') for path in paths), '.0f')
                 bench.append(dict(tool=tool, sample=sample, step=label,
-                                  seconds=s))
+                                  seconds=s, max_rss_mb=mb or '—'))
         if not found:
             bench.append(dict(tool=tool, sample=sample, step='not run',
-                              seconds='—'))
+                              seconds='—', max_rss_mb='—'))
 
 with open(f'{T}/comparison-benchmarks.csv', 'w', newline='') as fp:
-    w = csv.DictWriter(fp, fieldnames=['tool', 'sample', 'step', 'seconds'])
+    w = csv.DictWriter(fp, fieldnames=['tool', 'sample', 'step', 'seconds', 'max_rss_mb'])
     w.writeheader()
     w.writerows(bench)
 
-blines = ['# bothie -- every tool, timings', '',
+blines = ['# bothie -- every tool, timings and peak memory', '',
           '`database prep` is the one-time cost of indexing or sketching a '
           'sample, amortised over every later query; `search` is one query '
           'against it, given as a range over the queries where they differ. '
           'All come from snakemake `benchmark:` files; they are comparable '
           'only when the run used one core (the default profile does).', '',
-          md_table(bench, ['tool', 'sample', 'step', 'seconds'],
-                   ['Tool', 'Sample', 'Step', 'Seconds']), '',
-          'Peak memory is not reported: snakemake measures it through psutil, '
-          'which does not return resident set size for a child process on '
-          'macOS, so every run records 0.', '']
+          md_table(bench, ['tool', 'sample', 'step', 'seconds', 'max_rss_mb'],
+                   ['Tool', 'Sample', 'Step', 'Seconds', 'Peak RSS (MB)']), '',
+          'Peak RSS is the `max_rss` column of the same files. It shows — '
+          'where snakemake recorded 0, as it does on macOS, where psutil '
+          'cannot read the resident set size of a child process.', '']
 open(f'{T}/comparison-benchmarks.md', 'w').write('\n'.join(blines))
 
 print(f'wrote {T}/comparison-results.csv  ({len(rows)} rows)')

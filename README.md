@@ -191,9 +191,9 @@ alignment and graph tools against the same reads
 
 | Query | Role | sourmash DNA | mash | blastn | metagraph | tblastx | sourmash-protein |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `AF183408.1` microcystin BGC | positive control | **55.74%** | 98.3% id, 592/1000 hashes | 500 HSPs, 27.3% of query | 35,798 k-mer matches | 3,135 HSPs ≥ 50, 37.4% of query | **67.57%** (96.2% ANI) |
-| `NC_045512.2` SARS-CoV-2 | biological negative control | 0.00% | 80.0% id, **1/1000** hashes | 0 HSPs | no label | 2 HSPs ≥ 50, 0.4% of query | 0.35% |
-| `random-query.fa` (random 10 kb) | technical negative control | 0.00% | no hit | 0 HSPs | no label | 0 HSPs ≥ 50 | 0.00% |
+| `AF183408.1` microcystin BGC | positive control | **55.74%** | 98.3% id, 592/1000 hashes | 500 alignments, 27.3% of query | 35,798 k-mer matches | 3,135 alignments ≥ 50, 37.4% of query | **67.57%** (96.2% ANI) |
+| `NC_045512.2` SARS-CoV-2 | biological negative control | 0.00% | 80.0% id, **1/1000** hashes | 0 alignments | no label | 2 alignments ≥ 50, 0.4% of query | 0.35% |
+| `random-query.fa` (random 10 kb) | technical negative control | 0.00% | no hit | 0 alignments | no label | 0 alignments ≥ 50 | 0.00% |
 
 **Conclusion** — the positive control works, in every tool. About two thirds of
 the cluster's protein k-mers are present in the merged bloom metagenome at 96% ANI, more
@@ -205,7 +205,7 @@ translated ones return a small nonzero floor — one hash in 286 for protein k-m
 
 **Caution** — Every tool gets both the positive control and the random negative right,
 but three of them — `sourmash-protein`, `mash` and `tblastx` — report SARS-CoV-2 as 
-*found*, off 0.35% containment, one shared hash in 1000, and two strong HSPs respectively.
+*found*, off 0.35% containment, one shared hash in 1000, and two strong local alignments respectively.
 Their `do_query` rules test for "any hit at all" rather than a similarity threshold, 
 which results in the error. The sourmash rules also count result lines, so they only work
 against a sample with a single signature, as here. `metagraph`'s rule crashed on queries

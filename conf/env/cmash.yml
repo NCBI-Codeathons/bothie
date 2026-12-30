@@ -4,4 +4,6 @@ channels:
   - bioconda
   - defaults
 dependencies:
-  - cmash>=0.5,<0.6
+  - cmash>0,<1
+  - khmer=2.1.2
+  - python=3.6
