@@ -1,0 +1,17 @@
+# The config run-many-csv hands to the nested snakemake run, for
+# sourmash-protein only. Everything else uses conf/hab.yml.
+#
+# This is the one tool that cannot share that file: it searches translated
+# protein k-mers, so its ksize is in amino acids, not bases, and it needs a
+# finer scaled to keep a useful number of hashes at that size. Both tools read
+# the same two key names, so the values have to live in separate files.
+#
+# metagenome_files is written the way every config in this repo is written:
+# relative to a tool directory (bothie/sourmash-protein/), because that is
+# where the nested snakemake is parsed and where it checks the file exists.
+metagenome_files:
+- ../hab-analysis/raw-data/reads-fasta/all4.fa
+
+# protein k-mers: k=10 amino acids
+ksize: 10
+scaled: 200

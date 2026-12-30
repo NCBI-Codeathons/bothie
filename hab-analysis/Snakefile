@@ -1,0 +1,137 @@
+# ---------------------------------------------------------------------------
+# hab-analysis/Snakefile
+#
+# Search a microcystin biosynthetic gene cluster against harmful-algal-bloom
+# metagenomes from the St. Lucie River / Estuary (Florida) with every search
+# tool in this repo, against one positive and two negative controls, and write
+# one table comparing them. What is searched, and with what parameters, is in
+# config.yml; this file only runs it.
+#
+#   ./run-many-csv <conf> <tool dir> hab-queries.csv
+#
+# one sample file -- all 30 read files merged into one FASTA -- and three
+# queries. 
+#
+# Fetch the data first. It is about 5 GB over the network and is deliberately
+# not part of this workflow, so that a slow download is not tangled up with the
+# analysis; fetch-data.py skips whatever it already has, so it is safe to
+# re-run:
+#
+#   conda activate bothie
+#   cd hab-analysis
+#   python fetch-data.py
+#
+# That writes runs.tsv, the 30 read files, the positive-control query, and the
+# merged-reads FASTA every tool here searches. Then:
+#
+#   snakemake                        # everything (profiles/default sets -j 1)
+#   snakemake -n                     # what would run
+#
+# Requires: the `bothie` conda environment (snakemake + conda). The search
+# tools install themselves in the nested runs, from each tool's env.yml.
+# ---------------------------------------------------------------------------
+import re
+
+configfile: 'config.yml'
+
+# This Snakefile lives in bothie/hab-analysis, so the repo root is one level
+# up; run from there, the way bothie's own drivers are run. Every path here and
+# in config.yml is then relative to the repo root, and run-many-csv -- which
+# starts a nested snakemake inside each tool's own directory, and so cannot
+# inherit a working directory -- resolves them the same way.
+workdir: '..'
+
+TOOLS = config['tools']
+WORK = 'hab-analysis'
+TABLES = f'{WORK}/tables'
+
+# one job at a time: each run_many job starts a nested snakemake of its own,
+# which claims the machine and takes the tool directory's .snakemake lock
+CORES = 1
+
+wildcard_constraints:
+    tool='|'.join(re.escape(t) for t in TOOLS),
+
+rule all:
+    input:
+        f'{TABLES}/comparison-results.csv',
+        f'{TABLES}/comparison-benchmarks.csv',
+
+
+# ---------------------------------------------------------------------------
+# Every tool over all three queries, through run-many-csv
+# ---------------------------------------------------------------------------
+rule run_many:
+    """A tool may fail without taking the workflow down: some have no conda
+    package for every platform. The failure is recorded and shown in the
+    comparison table. To retry a failed tool, delete its status file."""
+    input:
+        # A missing merged-reads FASTA shows up as a failure inside
+        # run-many-csv; fetch the data first, see the top of this file.
+        conf=lambda w: ('hab-analysis/conf/hab-protein.yml'
+                        if w.tool == 'sourmash-protein'
+                        else 'hab-analysis/conf/hab.yml'),
+        qcsv='hab-analysis/hab-queries.csv',
+    output:
+        status=WORK + '/status/{tool}.txt',
+    params:
+        # the repo directory, which is not always the name: sourmash-dna lives
+        # in sourmash/, and run-many-csv names its output after the directory
+        dir=lambda w: TOOLS[w.tool]['dir'],
+        out=lambda w: f'{WORK}/results/outputs.{w.tool}',
+        outcsv=lambda w: f'{WORK}/results/run-many-{w.tool}.csv',
+        log=lambda w: f'{WORK}/logs-{w.tool}.txt',
+    threads: CORES
+    shell:
+        r"""
+        mkdir -p {WORK}/results
+        rc=0
+        ./run-many-csv {input.conf} {params.dir} {input.qcsv} \
+            -o {params.outcsv} > {params.log} 2>&1 || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            echo "{wildcards.tool} ok" > {output.status}
+        else
+            echo "  FAILED -- see {params.log}"
+            echo "{wildcards.tool} failed" > {output.status}
+        fi
+        # run-many-csv makes outputs.<dir>.XXXX in its working directory, here
+        # the repo root, with a random suffix. Move it in under the tool's own
+        # name so the table script has one predictable path per tool.
+        for d in outputs.{params.dir}.*; do
+            if [ -d "$d" ]; then
+                rm -rf {params.out}
+                mv "$d" {params.out}
+            fi
+        done
+        """
+
+
+rule tool_status:
+    """One line per tool, ok or failed, as the comparison table reads it."""
+    input:
+        expand(WORK + '/status/{tool}.txt',
+               tool=list(TOOLS)),
+    output:
+        f'{WORK}/tool-status.txt',
+    shell:
+        'cat {input} > {output} && cat {output}'
+
+
+# ---------------------------------------------------------------------------
+# One table across every tool
+# ---------------------------------------------------------------------------
+rule comparison_tables:
+    input:
+        f'{WORK}/tool-status.txt',
+    output:
+        f'{TABLES}/comparison-results.md',
+        f'{TABLES}/comparison-results.csv',
+        f'{TABLES}/comparison-benchmarks.md',
+        f'{TABLES}/comparison-benchmarks.csv',
+    shell:
+        'hab-analysis/make-comparison-tables.py --work {WORK} '
+        '--tables {TABLES} --config hab-analysis/config.yml'
+
+
+onsuccess:
+    print(f'\ntables in {TABLES}/')
