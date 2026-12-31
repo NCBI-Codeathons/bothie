@@ -3,6 +3,10 @@ import sys, os
 # this sets SAMPLES, QUERIES, and the prep, results and log paths
 include: '../common.snakefile'
 
+# load stuff from config file; the node graph and the query database must share
+# a k-mer size, and cmash allows at most 31
+ksize = int(config.get('ksize', 21))
+
 
 rule all:
     input: all_results()
@@ -15,13 +19,18 @@ rule all:
 
 rule prepare_sample:
     input: sample_files
-    output: touch(f"{SAMPLE_PREP}/.prepared")
+    output: f"{SAMPLE_PREP}/sample.NodeGraph"
+    params:
+        ksize = ksize,
     conda: "../conf/env/cmash.yml"
     log: f"{SAMPLE_LOG}/prepare_sample.log"
     benchmark: f"{SAMPLE_LOG}/prepare_sample.benchmark"
     shell: """
-        # cmash streams the sample at query time, like mash screen
-        echo "nothing to build" > {log}
+        # bloom filter of the sample's k-mers, built once and reused by every
+        # query; MakeNodeGraph.py names it <sample file>.NodeGraph.K<ksize>
+        outdir=$(dirname {output})
+        MakeNodeGraph.py -k {params.ksize} -t {threads} {input} $outdir 2> {log}
+        mv $outdir/$(basename {input}).NodeGraph.K{params.ksize} {output}
     """
 
 rule prepare_query:
@@ -29,20 +38,22 @@ rule prepare_query:
     output:
         paths = f"{QUERY_PREP}/reference_paths.txt",
         db = f"{QUERY_PREP}/query.h5",
+    params:
+        ksize = ksize,
     conda: "../conf/env/cmash.yml"
     log: f"{QUERY_LOG}/prepare_query.log"
     benchmark: f"{QUERY_LOG}/prepare_query.benchmark"
     shell: """
         # cmash reports how much of each database entry is contained in the
-        # streamed file, so the query is the database and the sample is streamed
-        printf '%s\\n' {input} > {output.paths}
-        MakeDNADatabase.py {output.paths} {output.db} 2> {log}
+        # sample, so the query is the database
+        realpath {input} > {output.paths}
+        MakeDNADatabase.py -k {params.ksize} -t {threads} {output.paths} {output.db} 2> {log}
     """
 
 rule execute_query:
     input:
         query = f"{QUERY_PREP}/query.h5",
-        prepared = f"{SAMPLE_PREP}/.prepared",
+        nodegraph = f"{SAMPLE_PREP}/sample.NodeGraph",
         sample = sample_files,
     output: f"{RESULTS_DIR}/results.csv"
     log: f"{LOG_DIR}/execute_query.log"
@@ -50,7 +61,7 @@ rule execute_query:
     conda: "../conf/env/cmash.yml"
     shell: """
        # QueryDNADatabase.py reads a single sample file
-       QueryDNADatabase.py {input.sample} {input.query} {output} 2> {log}
+       QueryDNADatabase.py -t {threads} -ng {input.nodegraph} {input.sample} {input.query} {output} 2> {log}
     """
 
 rule do_query:

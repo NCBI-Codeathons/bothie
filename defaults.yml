@@ -22,7 +22,8 @@ tools:
   # cmash's conda env cannot be solved on osx-arm64 ("nothing provides hydra
   # needed by cmash-0.5.0"), and one unbuildable env stops the whole run, so
   # on a Mac name the other tools on the command line instead of running all.
-  cmash:             # no parameters
+  cmash:
+    ksize: 21
   metagraph:
     ksize: 31
     minimum_kmer_fraction: 0.5
