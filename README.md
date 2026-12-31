@@ -129,6 +129,23 @@ with paths relative to it:
 cd sourmash && snakemake --use-conda --cores 1 --configfile my-config.yml
 ```
 
+## Current Tools
+
+The bothie repo wraps each tool as a snakemake workflow with the same five
+rules (`install_software`, `prepare_sample`, `prepare_query`, `execute_query`,
+`do_query`).
+
+| Tool | Search space | Parameters | How it works here |
+| --- | --- | --- | --- |
+| `sourmash` v4.9.4 | nucleotide k-mers | k=31, scaled=1000 (sourmash's defaults) | Same containment search over DNA k-mers, with no translation step. |
+| `sourmash-protein` (sourmash v4.9.4) | protein k-mers | k=10, scaled=200 | `sourmash sketch translate` six-frame translates reads and query into protein k-mers, then `sourmash search --threshold=0.0 --containment` reports the fraction of query hashes present in the sample. |
+| `mash` v2.3 | nucleotide k-mers | k=31, sketch size 1000 | `mash sketch` of the query, then `mash screen` streams the reads against it, reporting estimated identity and shared hashes. No reusable index of the sample is built. |
+| `cmash` v0.5.2 (khmer v2.1.2) | nucleotide k-mers | k=21 | `MakeNodeGraph.py` builds a bloom filter of the reads once; `MakeDNADatabase.py` sketches each query into a CMash database, and `QueryDNADatabase.py` reports the containment index of the query in the reads. |
+| `metagraph` v0.2.0 | nucleotide de Bruijn graph | k=31, `--discovery-fraction 0.5` | `metagraph build` + `annotate` construct an annotated graph over the reads; `query` reports each label in which at least the given fraction of the query's k-mers is present. No sketching. |
+| `blastn` (BLAST+ v2.17.0) | nucleotide alignment | defaults | `makeblastdb` over the reads, then `blastn` reports local alignments with bitscores and E-values. |
+| `tblastx` (BLAST+ v2.17.0) | translated alignment | defaults, bitscore ≥ 50 | Same, but aligning the six-frame translated query against the six-frame translated database. |
+
+
 ## Developer information
 
 You can run all the tools on a small test data set with:
@@ -139,117 +156,23 @@ You can run all the tools on a small test data set with:
 ## Real world application: microcystin genes in a toxic algal bloom
 
 Can bothie tell whether a toxin's biosynthetic gene cluster is present in
-environmental water samples? This example searches shotgun metagenomes from
-the 2018 *Microcystis* bloom in Florida's St. Lucie River and Estuary for the
-microcystin synthetase (`mcy`) cluster, the genes that make the liver toxin
-microcystin. Every tool in the repo runs the same search on the same reads,
-alongside two negative controls, so the tools can be compared and each one's
-own found/not-found verdict can be checked against a known answer.
+environmental water samples? This example searches 560 Mbp of shotgun
+metagenome reads from the 2018 *Microcystis* bloom in Florida's St. Lucie River
+and Estuary (BioProject [`PRJNA835523`](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA835523))
+for the microcystin synthetase (`mcy`) gene cluster
+([`AF183408.1`](https://www.ncbi.nlm.nih.gov/nuccore/AF183408.1)). Every tool
+runs the same search on the same reads, alongside two negative controls: the
+SARS-CoV-2 genome and 10 kb of random sequence.
 
-**Query — microcystin biosynthetic gene cluster**
+Every tool finds the microcystin cluster and rejects the random sequence.
+`sourmash-protein`, `mash` and `tblastx` also call SARS-CoV-2 *found*, because
+the initial interpretation rules accept any hit rather than applying a similarity
+threshold. Once the sample is indexed, most tools answer a query in one to four
+seconds; `mash` re-reads the reads for each query, and `tblastx` takes minutes
+per query.
 
-+ GenBank [`AF183408.1`](https://www.ncbi.nlm.nih.gov/nuccore/AF183408.1) : 63,626 bp
-+ *Microcystis aeruginosa* PCC 7806, microcystin synthetase (`mcy`) gene cluster, complete sequence
-
-**Metagenome — St. Lucie River and Estuary, Florida, during the 2018 bloom**
-
-+ BioProject [`PRJNA835523`](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA835523) — shotgun metagenomes of Florida's Indian River Lagoon
-+ Four St. Lucie sites, all collected on 2018-08-23, while Lake Okeechobee discharges were carrying the *Microcystis* bloom down the river into the estuary
-+ The sites run from freshwater river (salinity 0.17) to the brackish middle estuary (7.5)
-+ 15 sequencing runs, 560 Mbp in total
-
-| Site | BioSample | Runs | Mbp | Salinity | Chlorophyll | Location |
-| --- | --- | --- | --- | --- | --- | --- |
-| CCHH-01 | `SAMN28104730` | 3 | 117 | 0.17 | 17.2 | Upper South Fork St Lucie River |
-| CCHH-02 | `SAMN28104731` | 4 | 143 | 0.20 | n/a | Lower South Fork St Lucie River |
-| CCHH-03 | `SAMN28104732` | 3 | 135 | 1.6 | 19.8 | North Fork St Lucie River |
-| CCHH-04 | `SAMN28104729` | 5 | 165 | 7.5 | 5.43 | St. Lucie Middle Estuary |
-
-Run accessions: `SRR19109188`-`SRR19109191`, `SRR19109203`-`SRR19109205`,
-`SRR19109274`-`SRR19109276`, `SRR19109296`-`SRR19109298`, `SRR19109304`, `SRR19109305`
-
-**Controls** — the microcystin cluster is the positive control. SARS-CoV-2
-([`NC_045512.2`](https://www.ncbi.nlm.nih.gov/nuccore/NC_045512.2), 29,903 bp) is a
-biological negative: a real genome, with real sequence complexity, that has no reason to
-be in estuarine water. 10 kb of random sequence (`data/random-query.fa`) is a technical
-negative that nothing should match.
-
-**Methods** — all 15 runs are merged into one FASTA of 4,650,678 reads, so every tool
-reads byte-identical input. Every tool in the repo searches it for all three queries
-(versions are listed with the benchmarks below):
-
-+ `sourmash` — `sourmash sketch dna`, k=31, scaled=1000 (defaults)
-+ `sourmash-protein` — `sourmash sketch translate`, k=10, scaled=200
-+ `mash` — `mash sketch` + `mash screen`, k=31
-+ `cmash` — `MakeNodeGraph.py` (once per sample) + `MakeDNADatabase.py` (per query) + `QueryDNADatabase.py`, k=21
-+ `metagraph` — `build` + `annotate` + `query`, k=31, `--discovery-fraction 0.5`
-+ `blastn` — `makeblastdb` + `blastn`, defaults
-+ `tblastx` — `makeblastdb` + `tblastx`, defaults
-
-**Results** — containment of the query in the merged four-sample sketch, and the
-alignment and graph tools against the same reads
-
-| Query | Role | sourmash DNA | sourmash-protein | mash | cmash | metagraph | blastn | tblastx |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `AF183408.1` microcystin BGC | positive control | **55.74%** | **67.57%** (96.2% ANI) | 98.3% id, 592/1000 hashes | 70.0% of query hashes, 350 shared | 35,798 k-mer matches | 500 alignments, 27.3% of query | 3,135 alignments ≥ 50, 37.4% of query |
-| `NC_045512.2` SARS-CoV-2 | biological negative control | 0.00% | 0.35% | 80.0% id, **1/1000** hashes | no hit | no label | 0 alignments | 2 alignments ≥ 50, 0.4% of query |
-| `random-query.fa` (random 10 kb) | technical negative control | 0.00% | 0.00% | no hit | no hit | no label | 0 alignments | 0 alignments ≥ 50 |
-
-**Conclusion** — the positive control works, in every tool. About two thirds of
-the cluster's protein k-mers are present in the merged bloom metagenome at 96% ANI, more
-than half of its nucleotide 31-mers are there as well, and the alignment and graph tools
-agree. Both negative controls stay at least two orders of magnitude below that. The
-nucleotide methods (sourmash DNA, cmash, blastn, metagraph) reject SARS-CoV-2 outright; the approximate and
-translated ones return a small nonzero floor — one hash in 286 for protein k-mers, one in
-1000 for mash, a 39-amino-acid stretch for tblastx.
-
-**Caution** — Every tool gets both the positive control and the random negative right,
-but three of them — `sourmash-protein`, `mash` and `tblastx` — report SARS-CoV-2 as 
-*found*, off 0.35% containment, one shared hash in 1000, and two strong local alignments respectively.
-Their `do_query` rules test for "any hit at all" rather than a similarity threshold, 
-which results in the error. The sourmash rules also count result lines, so they only work
-against a sample with a single signature, as here. `metagraph`'s rule crashed on queries
-that matched nothing until fixed here.
-
-**Benchmarks** — single thread (`snakemake -j 1`) on Linux, over the same
-560 Mbp of reads. Database prep is paid once per sample; the per-query cost is
-what governs screening throughput. Peak RSS is resident
-memory as recorded by snakemake's `benchmark:` files.
-
-| Tool | Version | Database prep | Prep peak RSS | Search (per query) | Search peak RSS | Note |
-| --- | --- | --- | --- | --- | --- | --- |
-| sourmash DNA | 4.9.4 | 64.7 s (sketch) | 126 MB | 1.9 s | 122 MB | flat, independent of query |
-| sourmash-protein | 4.9.4 | 213.3 s (sketch, six frames) | 161 MB | 3.4–3.5 s | 200–202 MB | flat, independent of query |
-| mash | 2.3 | 0.5 s (builds no index) | 4 MB | 21.7–21.9 s | 22 MB | `mash screen` re-reads the reads for every query |
-| cmash | 0.5.2 | 490.8 s (`MakeNodeGraph.py`) | 666 MB | 1.9 s | 734 MB | bloom filter of the reads, built once |
-| metagraph | 0.2.0 | 591.4 s (build + annotate) | 2,940 MB | 1.0–1.1 s | 17–360 MB | only tool needing gigabytes of memory |
-| blastn | 2.17.0 | 102.1 s (`makeblastdb`) | 118 MB | 2.1–2.6 s | 223–254 MB |  |
-| tblastx | 2.17.0 | 99.8 s (`makeblastdb`) | 119 MB | 154–660 s | 230–257 MB | scales with query complexity |
-
-The indexing methods pay once and then answer any query in one to four seconds;
-`tblastx` pays 2½ to 11 minutes per query, which dominates as soon as more than a
-handful of queries are screened. Memory stays under 260 MB for every step except cmash,
-whose bloom filter of the reads takes about 0.7 GB, and building the metagraph index,
-which peaks at 2.9 GB.
-
-To reproduce, from the repo root in the `bothie` conda environment (see
-[How to use Bothie](#how-to-use-bothie)):
-
-```
-hab-analysis/fetch-data.py         # 268 MB of reads, merged into one FASTA
-snakemake --configfile hab-analysis/hab-config.yml
-```
-
-The results and benchmark tables land in [`hab-analysis/tables/`](hab-analysis/tables/).
-See [`hab-analysis/writeup.md`](hab-analysis/writeup.md) for the write-up.
-
-> **Note on earlier text.** An earlier version of this section reported 56%
-> similarity with sourmash, and that figure is reproduced here: sourmash DNA at
-> its default settings (k=31, scaled=1000) finds **55.74%** of the microcystin
-> cluster's k-mers in the merged St. Lucie reads. That version cited GenBank
-> `AF183401v1`, which is off by one digit: `AF183401` is a *Caenorhabditis
-> elegans* mRNA of 4,165 bp, and the microcystin cluster is `AF183408.1`
-> (63,626 bp).
+See the [HAB analysis README](hab-analysis/README.md) for the data, controls,
+full results, benchmarks and instructions to reproduce the analysis.
 
 ## Team
 
