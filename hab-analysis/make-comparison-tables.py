@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the cross-tool comparison tables.
 
-Every tool reports something different -- containment, HSPs, mash identity,
+Every tool reports something different -- containment, local alignments, mash identity,
 metagraph labels -- so this reduces each to two comparable things: the number
 the tool itself produced, and the yes/no verdict its `do_query` rule wrote to
 RESULT. Tools that were not run are reported as such rather than quietly left
@@ -58,7 +58,7 @@ QUERIES = config['queries']
 TOOLS = list(config['tools'])
 CONTROLS = config.get('controls', {})
 
-# blast HSPs at or above this bitscore count as strong; the same threshold
+# blast local alignments at or above this bitscore count as strong; the same threshold
 # tblastx/Snakefile uses for its verdict
 THRESHOLD = 50.0
 
@@ -118,8 +118,13 @@ def metagraph_value(d, q):
 
 
 def cmash_value(d, q):
+    # one row per database entry: name, intersection (shared hashes),
+    # containment index, jaccard index; no row means below cmash's threshold
     body = rows_of(f'{d}/results.csv')[1:]
-    return ', '.join(body[0][1:3]) if body else 'no hit'
+    if not body:
+        return 'no hit'
+    shared, containment = float(body[0][1]), float(body[0][2])
+    return f'{containment:.2%} of query hashes, {shared:.0f} shared'
 
 
 def blast_value(d, q):
@@ -142,8 +147,8 @@ READ = {
     'mash': ('screen identity', mash_value, 'results.csv'),
     'cmash': ('containment index', cmash_value, 'results.csv'),
     'metagraph': ('labels matched', metagraph_value, 'results.csv'),
-    'blastn': (f'HSPs (bitscore >= {THRESHOLD:g})', blast_value, 'results.tsv'),
-    'tblastx': (f'HSPs (bitscore >= {THRESHOLD:g})', blast_value,
+    'blastn': (f'local alignments (bitscore >= {THRESHOLD:g})', blast_value, 'results.tsv'),
+    'tblastx': (f'local alignments (bitscore >= {THRESHOLD:g})', blast_value,
                 'results.tsv'),
 }
 SAID = {'1': 'found', '0': 'not found'}
