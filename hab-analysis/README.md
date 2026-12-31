@@ -1,15 +1,16 @@
 # HAB analysis — microcystin BGC in St. Lucie Estuary metagenomes
 
-This folder holds the real-world application described in the top-level
-[README](../README.md): searching for a microcystin (cyanotoxin) biosynthetic
-gene cluster in shotgun metagenomes from a toxic harmful algal bloom, using the
-bothie workflow.
+Here, we use bothie to search for a microcystin (cyanotoxin) biosynthetic
+gene cluster in shotgun metagenomes from a toxic harmful algal bloom.
+The microcystin synthetase (`mcy`) gene cluster
+([`AF183408.1`](https://www.ncbi.nlm.nih.gov/nuccore/AF183408.1)) serves
+as a positive control expected in the metagenome reads;
+a SARS-CoV-2 genome and randomly-generated sequence provide negative controls.
+We search 560 Mbp of shotgun metagenome reads from the 2018 *Microcystis* bloom
+in Florida's St. Lucie River and Estuary (BioProject [`PRJNA835523`](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA835523)).
 
-It contains scripts and control data that produce the result from scratch, as well as
-pre-computed results and benchmark tables for all included search tools —
-`sourmash`, `sourmash-protein` (protein search via 6-frame translation of query data),
-`mash`, `cmash`,`blastn`, `tblastx` and `metagraph` — on one positive and two
-negative control queries. The cross-tool search results summary is
+This folder contains scripts and control data that produce the result from scratch, as well as
+pre-computed results and benchmark tables for all included search tools. The cross-tool search results summary is
 [`tables/comparison-results.md`](tables/comparison-results.md).
 
 ---

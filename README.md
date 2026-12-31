@@ -155,10 +155,9 @@ You can run all the tools on a small test data set with:
 
 ## Real world application: microcystin genes in a toxic algal bloom
 
-Can bothie tell whether a toxin's biosynthetic gene cluster is present in
-environmental water samples? This example searches 560 Mbp of shotgun
-metagenome reads from the 2018 *Microcystis* bloom in Florida's St. Lucie River
-and Estuary (BioProject [`PRJNA835523`](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA835523))
+Can bothie detect a biosynthetic gene cluster in metagenome files?
+This example searches 560 Mbp of shotgun metagenome reads from the 2018 *Microcystis* bloom
+in Florida's St. Lucie River and Estuary (BioProject [`PRJNA835523`](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA835523))
 for the microcystin synthetase (`mcy`) gene cluster
 ([`AF183408.1`](https://www.ncbi.nlm.nih.gov/nuccore/AF183408.1)). Every tool
 runs the same search on the same reads, alongside two negative controls: the
