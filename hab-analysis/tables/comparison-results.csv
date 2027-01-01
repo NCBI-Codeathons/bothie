@@ -1,0 +1,22 @@
+tool,measure,sample,query,role,value,verdict,correct
+sourmash-protein,containment,all4,microcystin_BGC,positive,67.57% of query k-mers,found,yes
+sourmash-protein,containment,all4,sars_cov2,negative (biological),0.35% of query k-mers,found,NO
+sourmash-protein,containment,all4,random_10kb,negative (technical),0.00% of query k-mers,not found,yes
+sourmash,containment,all4,microcystin_BGC,positive,55.74% of query k-mers,found,yes
+sourmash,containment,all4,sars_cov2,negative (biological),0.00% of query k-mers,not found,yes
+sourmash,containment,all4,random_10kb,negative (technical),0.00% of query k-mers,not found,yes
+mash,screen identity,all4,microcystin_BGC,positive,"98.32% identity, 592/1000 hashes, p=0",found,yes
+mash,screen identity,all4,sars_cov2,negative (biological),"80.03% identity, 1/1000 hashes, p=6.0687e-08",found,NO
+mash,screen identity,all4,random_10kb,negative (technical),no hit,not found,yes
+cmash,containment index,all4,microcystin_BGC,positive,"70.00% of query hashes, 350 shared",found,yes
+cmash,containment index,all4,sars_cov2,negative (biological),no hit,not found,yes
+cmash,containment index,all4,random_10kb,negative (technical),no hit,not found,yes
+metagraph,labels matched,all4,microcystin_BGC,positive,all4.fa matched,found,yes
+metagraph,labels matched,all4,sars_cov2,negative (biological),none,not found,yes
+metagraph,labels matched,all4,random_10kb,negative (technical),none,not found,yes
+blastn,local alignments (bitscore >= 50),all4,microcystin_BGC,positive,500 of 500; 27.3% of query covered,found,yes
+blastn,local alignments (bitscore >= 50),all4,sars_cov2,negative (biological),0 of 0; 0.0% of query,not found,yes
+blastn,local alignments (bitscore >= 50),all4,random_10kb,negative (technical),0 of 0; 0.0% of query,not found,yes
+tblastx,local alignments (bitscore >= 50),all4,microcystin_BGC,positive,"3,135 of 3,978; 37.4% of query covered",found,yes
+tblastx,local alignments (bitscore >= 50),all4,sars_cov2,negative (biological),2 of 620; 0.4% of query covered,found,NO
+tblastx,local alignments (bitscore >= 50),all4,random_10kb,negative (technical),0 of 428; 0.0% of query covered,not found,yes

@@ -19,14 +19,6 @@ These unexplored metagenomes contain novel unculturable microbes whose function 
 ## What is Bothie?
 Bothie is a pipeline that can be used for the identification of metagenomic samples with user-provided long queries such as viral, bacterial, fungal genomes and or biosynthetic gene clusters.
 
-### Real world application for bothie:
-+ Identifying toxin biosynthesis gene clusters in environmental water samples.
-+ Query - Microcystin BGC GenBank AF183401v1 : 64,534 bp
-+ Reference - Toxic Harmful Algal Bloom in the Saint Lucie Estuary: metagenome size 3,448,844 bp
-+ Method - sourmash
-+ Result - 56% similarity
-+ Conclusion - Positive control works.
-
 ## How to use Bothie
 
 1. [Install `conda`](https://bioconda.github.io/user/install.html#install-conda)
@@ -60,31 +52,99 @@ conda env create -n bothie -f environment.yml
 #     $ conda deactivate
 ```
 
-5. In the activated `conda` environment, you can run the following.
-
-Search the metagenome sample configured in `sourmash/conf-basic.yml`
-using the tool `sourmash` with the query sequence in the file
-`genome-s10.fa.gz`:
+5. In the activated `conda` environment, run from the repo root:
 
 ```
-./run-one-query sourmash/conf-basic.yml sourmash data/genome-s10.fa.gz
+snakemake --configfile my-config.yml                      # every tool
+snakemake sourmash mash --configfile my-config.yml        # just these tools
 ```
 
-Search the metagenome sample configured in `sourmash/conf-basic.yml`
-using the tool `sourmash` with the query sequences in the two files
-`genome-s10.fa.gz.1000` and `genome-s10.fa.gz.10000`:
+One `snakemake` run searches every sample against every query with every
+tool you name. Name tools by their directory, with `-` written as `_`
+(`sourmash_protein`). The supported tools are `sourmash`, `sourmash_protein`,
+`mash`, `cmash`, `metagraph`, `blastn` and `tblastx`. Put tool names *before*
+`--configfile`, which otherwise reads them as more config files.
+
+Your config lists the samples and queries; paths are relative to the repo root:
+
 ```
-./run-many-queries sourmash/conf-basic.yml sourmash --queries data/genome-s10.fa.gz.{1000,10000}
+outdir: my-outputs
+
+samples:                # name -> file, or list of files combined into one sample
+  s10s11: data/genome-s10+s11.fa.gz
+queries:                # name -> query file
+  s10_4000: data/genome-s10.fa.gz.4000
 ```
 
-Using the tool parameters in `sourmash/conf-basic.yml`,
-search the metagenome samples with the queries as specified in
-`data/data-small.csv`; store the results in `out.csv`.
+[`defaults.yml`](defaults.yml) is always loaded first and holds every tool's
+parameters (`ksize`, `scaled`, ...). Your config is merged on top, so a
+parameter you set there wins and the others keep their defaults. To change only
+mash's k-mer size:
+
 ```
-./run-many-csv sourmash/conf-basic.yml sourmash data/data-small.csv -o out.csv
+tools:
+  mash:
+    ksize: 21
 ```
 
-The currently supported tools are `sourmash`, `cmash`, `mash`, and `metagraph`.
+`profiles/default/config.yaml` is picked up automatically. It sets
+`--use-conda` (each tool runs in its own conda environment), one core at a
+time so the benchmark timings stay comparable, and `--keep-going`. Pass
+`--cores N` when you only want the answers.
+
+**Outputs.** Each tool writes under `<outdir>/<tool>/`:
+
+```
+prep.sample.<sample>/            the sample's sketch, index or database
+prep.query.<query>/              the prepared query
+results.<sample>.<query>/        the tool's raw output, and RESULT (1 found, 0 not)
+logs/                            a benchmark file for every step
+```
+
+After every successful run, the comparison tables are rebuilt in
+`<outdir>/tables/` (or the config's `tables:`). They give every tool's own
+measurement, its `RESULT` verdict and the step timings, side by side. The
+command is printed, so you can rerun it by hand:
+
+```
+hab-analysis/make-comparison-tables.py defaults.yml my-config.yml
+```
+
+**Running one step.** Rules are named `<tool>_<step>`, for example
+`sourmash_prepare_sample`. A step is per sample or per query, so it can't be
+named alone. Ask for its output file, or stop the run after it:
+
+```
+snakemake my-outputs/sourmash/prep.sample.s10s11/sample.sig --configfile my-config.yml
+snakemake sourmash --until sourmash_prepare_sample --configfile my-config.yml
+```
+
+Add `--forcerun <rule>` to redo a step whose output already exists.
+
+**One tool on its own.** Every tool directory still has a self-contained
+`Snakefile` that takes the same config. Run it from inside that directory,
+with paths relative to it:
+
+```
+cd sourmash && snakemake --use-conda --cores 1 --configfile my-config.yml
+```
+
+## Current Tools
+
+The bothie repo wraps each tool as a snakemake workflow with the same five
+rules (`install_software`, `prepare_sample`, `prepare_query`, `execute_query`,
+`do_query`).
+
+| Tool | Search space | Parameters | How it works here |
+| --- | --- | --- | --- |
+| `sourmash` v4.9.4 | nucleotide k-mers | k=31, scaled=1000 (sourmash's defaults) | Same containment search over DNA k-mers, with no translation step. |
+| `sourmash-protein` (sourmash v4.9.4) | protein k-mers | k=10, scaled=200 | `sourmash sketch translate` six-frame translates reads and query into protein k-mers, then `sourmash search --threshold=0.0 --containment` reports the fraction of query hashes present in the sample. |
+| `mash` v2.3 | nucleotide k-mers | k=31, sketch size 1000 | `mash sketch` of the query, then `mash screen` streams the reads against it, reporting estimated identity and shared hashes. No reusable index of the sample is built. |
+| `cmash` v0.5.2 (khmer v2.1.2) | nucleotide k-mers | k=21 | `MakeNodeGraph.py` builds a bloom filter of the reads once; `MakeDNADatabase.py` sketches each query into a CMash database, and `QueryDNADatabase.py` reports the containment index of the query in the reads. |
+| `metagraph` v0.2.0 | nucleotide de Bruijn graph | k=31, `--discovery-fraction 0.5` | `metagraph build` + `annotate` construct an annotated graph over the reads; `query` reports each label in which at least the given fraction of the query's k-mers is present. No sketching. |
+| `blastn` (BLAST+ v2.17.0) | nucleotide alignment | defaults | `makeblastdb` over the reads, then `blastn` reports local alignments with bitscores and E-values. |
+| `tblastx` (BLAST+ v2.17.0) | translated alignment | defaults, bitscore ≥ 50 | Same, but aligning the six-frame translated query against the six-frame translated database. |
+
 
 ## Developer information
 
@@ -92,6 +152,26 @@ You can run all the tools on a small test data set with:
 ```
 ./extra/run-test.sh
 ```
+
+## Real world application: microcystin genes in a toxic algal bloom
+
+Can bothie detect a biosynthetic gene cluster in metagenome files?
+This example searches 560 Mbp of shotgun metagenome reads from the 2018 *Microcystis* bloom
+in Florida's St. Lucie River and Estuary (BioProject [`PRJNA835523`](https://www.ncbi.nlm.nih.gov/bioproject/PRJNA835523))
+for the microcystin synthetase (`mcy`) gene cluster
+([`AF183408.1`](https://www.ncbi.nlm.nih.gov/nuccore/AF183408.1)). Every tool
+runs the same search on the same reads, alongside two negative controls: the
+SARS-CoV-2 genome and 10 kb of random sequence.
+
+Every tool finds the microcystin cluster and rejects the random sequence.
+`sourmash-protein`, `mash` and `tblastx` also call SARS-CoV-2 *found*, because
+the initial interpretation rules accept any hit rather than applying a similarity
+threshold. Once the sample is indexed, most tools answer a query in one to four
+seconds; `mash` re-reads the reads for each query, and `tblastx` takes minutes
+per query.
+
+See the [HAB analysis README](hab-analysis/README.md) for the data, controls,
+full results, benchmarks and instructions to reproduce the analysis.
 
 ## Team
 

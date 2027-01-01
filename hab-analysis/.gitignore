@@ -1,0 +1,11 @@
+# Everything the analysis fetches or derives. The source -- hab-config.yml,
+# the scripts, tables/ and the docs -- is not here.
+raw-data/
+outputs/
+.snakemake/
+
+# outputs of the old run-many-csv pipeline; safe to delete
+results/
+status/
+tool-status.txt
+logs-*.txt

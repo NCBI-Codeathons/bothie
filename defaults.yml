@@ -1,0 +1,32 @@
+# Defaults for the top-level bothie Snakefile, which always loads this file.
+# A config passed with --configfile is merged on top: its values win, a
+# dictionary merges key by key (so overriding one tool's ksize leaves the rest
+# alone), and a list replaces the default list outright.
+#
+# Samples and queries are deliberately not here -- every analysis brings its
+# own, and anything set here could not be taken away by merging.
+
+outdir: outputs
+
+# tool directory -> its parameters. Every tool here is loaded; pick which ones
+# run by naming them on the command line (see the Snakefile).
+tools:
+  sourmash-protein:
+    ksize: 10          # amino acids
+    scaled: 200
+  sourmash:
+    ksize: 31
+    scaled: 1000
+  mash:
+    ksize: 31
+  # cmash's conda env cannot be solved on osx-arm64 ("nothing provides hydra
+  # needed by cmash-0.5.0"), and one unbuildable env stops the whole run, so
+  # on a Mac name the other tools on the command line instead of running all.
+  cmash:
+    ksize: 21
+  metagraph:
+    ksize: 31
+    minimum_kmer_fraction: 0.5
+    molecule: DNA
+  blastn:            # no parameters
+  tblastx:           # no parameters

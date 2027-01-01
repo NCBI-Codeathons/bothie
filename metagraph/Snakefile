@@ -1,8 +1,6 @@
 import sys, os
 
 # load stuff from config file
-SAMPLES=config.get('metagenome_files', [])
-QUERY=config.get('query_file', '')
 minfrac = config.get('minimum_kmer_fraction', 0.5)
 molecule = config.get('molecule', 'DNA')  # Protein
 ksize = config.get('ksize', 'unset')
@@ -14,8 +12,13 @@ except ValueError:
     print(f"Invalid ksize {repr(ksize)}", file=sys.stderr)
     raise
 
-# this sets OUTPUT_DIR, RESULTS_DIR, SAMPLE_PREP, and QUERY_PREP
+# this sets SAMPLES, QUERIES, and the prep, results and log paths
 include: '../common.snakefile'
+
+
+rule all:
+    input: all_results()
+    default_target: True
 
 
 ###
@@ -23,60 +26,68 @@ include: '../common.snakefile'
 ###
 
 rule prepare_sample:
-    output: directory(SAMPLE_PREP)
+    input: sample_files
+    output:
+        graph = f"{SAMPLE_PREP}/graph.dbg",
+        colors = f"{SAMPLE_PREP}/graph.column.annodbg",
+    params:
+        molecule = molecule,
+        ksize = ksize,
     conda: "./env.yml"
-    log: f"{LOG_DIR}/prepare_sample.log"
-    benchmark: f"{LOG_DIR}/prepare_sample.benchmark"
+    log: f"{SAMPLE_LOG}/prepare_sample.log"
+    benchmark: f"{SAMPLE_LOG}/prepare_sample.benchmark"
     shell: """
-        rm -fr {output}
-        mkdir -p {output}
-
-        metagraph_{molecule} build -k {ksize} -o {output}/graph.dbg {SAMPLES}
-        metagraph_{molecule} annotate -i {output}/graph.dbg --anno-filename -o {output}/graph.column.annodbg {SAMPLES}
+        metagraph_{params.molecule} build -k {params.ksize} -o {output.graph} {input}
+        metagraph_{params.molecule} annotate -i {output.graph} --anno-filename -o {output.colors} {input}
     """
 
 rule prepare_query:
-    output: directory(QUERY_PREP)
+    input: query_file
+    output: touch(f"{QUERY_PREP}/.prepared")
     conda: "./env.yml"
-    log: f"{LOG_DIR}/prepare_query.log"
-    benchmark: f"{LOG_DIR}/prepare_query.benchmark"
+    log: f"{QUERY_LOG}/prepare_query.log"
+    benchmark: f"{QUERY_LOG}/prepare_query.benchmark"
     shell: """
-        rm -fr {output}
-        mkdir -p {output}
+        echo "nothing to build" > {log}
     """
 
 rule execute_query_command:
     input:
         graph = f"{SAMPLE_PREP}/graph.dbg",
         colors = f"{SAMPLE_PREP}/graph.column.annodbg",
-    output: directory(RESULTS_DIR)
+        prepared = f"{QUERY_PREP}/.prepared",
+        query = query_file,
+    output: f"{RESULTS_DIR}/results.csv"
     log: f"{LOG_DIR}/execute_query.log"
     benchmark: f"{LOG_DIR}/execute_query.benchmark"
+    params:
+        molecule = molecule,
+        minfrac = minfrac,
     conda: "./env.yml"
     shell: """
-        rm -fr {output}
-        mkdir -p {output}
-
-        metagraph_{molecule} query -i {input.graph} -a {input.colors} --discovery-fraction {minfrac} {QUERY} > {output}/results.csv  2> {log}
+        metagraph_{params.molecule} query -i {input.graph} -a {input.colors} --discovery-fraction {params.minfrac} {input.query} > {output}  2> {log}
     """
 
 rule do_query:
     message: "Run query and evaluate if it found it, or not."
-    input: dir=RESULTS_DIR
+    input: f"{RESULTS_DIR}/results.csv"
+    output: f"{RESULTS_DIR}/RESULT"
     run:
-        with open(input.dir + '/results.csv', "rt") as fp:
+        with open(input[0], "rt") as fp:
             lines = fp.readlines()
 
             # victory condition for metagraph -
-            # TSV, third colum of first row is nonempty
+            # TSV, third column of first row is nonempty
             found = False
             assert len(lines) == 1, "output should have exactly one line"
-            line = lines[0].split('\t')
-            match_name = line[2]
+            line = lines[0].rstrip('\n').split('\t')
+            # a query that matched no label has only '<id>\t<name>' and no
+            # third field at all, so indexing it directly raises IndexError
+            match_name = line[2] if len(line) > 2 else ''
             if match_name.strip():
                 found = True
 
-        with open(input.dir + '/RESULT', 'wt') as fp:
+        with open(output[0], 'wt') as fp:
             if found:
                 fp.write('1\n')
             else:
@@ -85,8 +96,8 @@ rule do_query:
 
 rule install_software:
     conda: "./env.yml"
-    log: f"{LOG_DIR}/install_software.log"
-    benchmark: f"{LOG_DIR}/install_software.benchmark"
+    log: f"{INSTALL_LOG}/install_software.log"
+    benchmark: f"{INSTALL_LOG}/install_software.benchmark"
     shell: """
         metagraph -h
     """

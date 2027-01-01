@@ -1,6 +1,5 @@
+
 # load stuff from config
-SAMPLES=config.get('metagenome_files', [])
-QUERY=config.get('query_file', '')
 ksize = config.get('ksize', 'unset')
 scaled = config.get('scaled', 'unset')
 
@@ -16,35 +15,44 @@ except ValueError:
     print(f"Invalid scaled {repr(scaled)}", file=sys.stderr)
     raise
 
-# this sets LOG_DIR, RESULTS_DIR, SAMPLE_PREP, and QUERY_PREP
+# this sets SAMPLES, QUERIES, and the prep, results and log paths
 include: '../common.snakefile'
+
+
+rule all:
+    input: all_results()
+    default_target: True
+
 
 ###
 ### actual rules to run something
 ###
 
 rule prepare_sample:
-    output: directory(SAMPLE_PREP)
+    input: sample_files
+    output: f"{SAMPLE_PREP}/sample.sig"
+    params:
+        ksize = ksize,
+        scaled = scaled,
     conda: "../conf/env/sourmash4.yml"
-    log: f"{LOG_DIR}/prepare_sample.log"
-    benchmark: f"{LOG_DIR}/prepare_sample.benchmark"
+    log: f"{SAMPLE_LOG}/prepare_sample.log"
+    benchmark: f"{SAMPLE_LOG}/prepare_sample.benchmark"
     shell: """
-       rm -fr {output}
-       mkdir -p {output}
-       sourmash sketch dna -p k={ksize},scaled={scaled} {SAMPLES} -o {output}/sample.sig 2> {log}
+       sourmash sketch dna -p k={params.ksize},scaled={params.scaled} {input} -o {output} 2> {log}
     """
 
 rule prepare_query:
-    output: directory(QUERY_PREP)
+    input: query_file
+    output: f"{QUERY_PREP}/query.sig"
     conda: "../conf/env/sourmash4.yml"
     params:
-        name = os.path.basename(QUERY)
-    log: f"{LOG_DIR}/prepare_query.log"
-    benchmark: f"{LOG_DIR}/prepare_query.benchmark"
+        ksize = ksize,
+        scaled = scaled,
+        name = lambda w: os.path.basename(query_file(w))
+    log: f"{QUERY_LOG}/prepare_query.log"
+    benchmark: f"{QUERY_LOG}/prepare_query.benchmark"
     shell: """
-       rm -fr {output}
-       mkdir -p {output}
-       sourmash sketch dna -p k={ksize},scaled={scaled} {QUERY} -o {output}/query.sig \
+       sourmash sketch dna -p k={params.ksize},scaled={params.scaled} {input} -o {output} \
           --merge {params.name}  2> {log}
     """
 
@@ -52,29 +60,28 @@ rule execute_query_command:
     input:
         query = f"{QUERY_PREP}/query.sig",
         sample = f"{SAMPLE_PREP}/sample.sig",
-    output: directory(RESULTS_DIR)
+    output: f"{RESULTS_DIR}/results.csv"
     conda: "../conf/env/sourmash4.yml"
     log: f"{LOG_DIR}/execute_query.log"
     benchmark: f"{LOG_DIR}/execute_query.benchmark"
     shell: """
-       rm -fr {output}
-       mkdir -p {output}
-       sourmash search --threshold=0.0 --containment {input.query} {input.sample} -o {output}/results.csv  2> {log}
+       sourmash search --threshold=0.0 --containment {input.query} {input.sample} -o {output}  2> {log}
     """
 
 rule do_query:
     message: "Run query and evaluate if it found it, or not."
-    input: dir=RESULTS_DIR
+    input: f"{RESULTS_DIR}/results.csv"
+    output: f"{RESULTS_DIR}/RESULT"
     benchmark: f"{LOG_DIR}/do_query.benchmark"
     run:
-        with open(input.dir + '/results.csv', "rt") as fp:
+        with open(input[0], "rt") as fp:
             lines = fp.readlines()
 
             # victory condition for sourmash - two lines in file :)
             found = False
             if len(lines) == 2:
                 found = True
-        with open(input.dir + '/RESULT', 'wt') as fp:
+        with open(output[0], 'wt') as fp:
             if found:
                 fp.write('1\n')
             else:
@@ -82,8 +89,8 @@ rule do_query:
 
 rule install_software:
     conda: "../conf/env/sourmash4.yml"
-    log: f"{LOG_DIR}/install_software.log"
-    benchmark: f"{LOG_DIR}/install_software.benchmark"
+    log: f"{INSTALL_LOG}/install_software.log"
+    benchmark: f"{INSTALL_LOG}/install_software.benchmark"
     shell: """
        sourmash --version 2> {log}
     """

@@ -1,67 +1,82 @@
 import sys, os
 
-# load stuff from config file
-SAMPLES=config.get('metagenome_files', [])
-QUERY=config.get('query_file', '')
-
-# this sets OUTPUT_DIR, RESULTS_DIR, SAMPLE_PREP, and QUERY_PREP.
+# this sets SAMPLES, QUERIES, and the prep, results and log paths
 include: '../common.snakefile'
+
+# load stuff from config file; the node graph and the query database must share
+# a k-mer size, and cmash allows at most 31
+ksize = int(config.get('ksize', 21))
+
+
+rule all:
+    input: all_results()
+    default_target: True
+
 
 ###
 ### actual rules to run something
 ###
 
 rule prepare_sample:
-    output: directory(SAMPLE_PREP)
+    input: sample_files
+    output: f"{SAMPLE_PREP}/sample.NodeGraph"
+    params:
+        ksize = ksize,
     conda: "../conf/env/cmash.yml"
-    log: f"{LOG_DIR}/prepare_sample.log"
-    benchmark: f"{LOG_DIR}/prepare_sample.benchmark"
+    log: f"{SAMPLE_LOG}/prepare_sample.log"
+    benchmark: f"{SAMPLE_LOG}/prepare_sample.benchmark"
     shell: """
-        rm -rf {output}
-        mkdir -p {output}
-        for sample in {SAMPLES}; do
-            echo {sample} >> {output}/reference_paths.txt
-        done
-        MakeDNADatabase.py {output}/reference_paths.txt {output}/sample.h5
+        # bloom filter of the sample's k-mers, built once and reused by every
+        # query; MakeNodeGraph.py names it <sample file>.NodeGraph.K<ksize>
+        outdir=$(dirname {output})
+        MakeNodeGraph.py -k {params.ksize} -t {threads} {input} $outdir 2> {log}
+        mv $outdir/$(basename {input}).NodeGraph.K{params.ksize} {output}
     """
 
 rule prepare_query:
-    output: directory(QUERY_PREP)
+    input: query_file
+    output:
+        paths = f"{QUERY_PREP}/reference_paths.txt",
+        db = f"{QUERY_PREP}/query.h5",
+    params:
+        ksize = ksize,
     conda: "../conf/env/cmash.yml"
-    log: f"{LOG_DIR}/prepare_query.log"
-    benchmark: f"{LOG_DIR}/prepare_query.benchmark"
+    log: f"{QUERY_LOG}/prepare_query.log"
+    benchmark: f"{QUERY_LOG}/prepare_query.benchmark"
     shell: """
-       rm -rf {output}
-       mkdir -p {output}
-       cp {QUERY} {output}/query
+        # cmash reports how much of each database entry is contained in the
+        # sample, so the query is the database
+        realpath {input} > {output.paths}
+        MakeDNADatabase.py -k {params.ksize} -t {threads} {output.paths} {output.db} 2> {log}
     """
 
 rule execute_query:
     input:
-        query = f"{QUERY_PREP}/query",
-        sample = f"{SAMPLE_PREP}/sample.h5",
-    output: directory(RESULTS_DIR)
+        query = f"{QUERY_PREP}/query.h5",
+        nodegraph = f"{SAMPLE_PREP}/sample.NodeGraph",
+        sample = sample_files,
+    output: f"{RESULTS_DIR}/results.csv"
     log: f"{LOG_DIR}/execute_query.log"
     benchmark: f"{LOG_DIR}/execute_query.benchmark"
     conda: "../conf/env/cmash.yml"
     shell: """
-       rm -rf {output}
-       mkdir -p {output}
-       QueryDNADatabase.py {input.query} {input.sample} {output}/results.csv
+       # QueryDNADatabase.py reads a single sample file
+       QueryDNADatabase.py -t {threads} -ng {input.nodegraph} {input.sample} {input.query} {output} 2> {log}
     """
 
 rule do_query:
     message: "Run query and evaluate if it found it, or not."
-    input: dir=RESULTS_DIR
+    input: f"{RESULTS_DIR}/results.csv"
+    output: f"{RESULTS_DIR}/RESULT"
     run:
-        with open(input.dir + '/results.csv', "rt") as fp:
+        with open(input[0], "rt") as fp:
             lines = fp.readlines()
 
             # victory condition for cmash - two lines in file :)
             found = False
             if len(lines) == 2:
                 found = True
-        with open(input.dir + '/RESULT', 'wt') as fp:
+        with open(output[0], 'wt') as fp:
             if found:
                 fp.write('1\n')
             else:
@@ -69,8 +84,8 @@ rule do_query:
 
 rule install_software:
     conda: "../conf/env/cmash.yml"
-    log: f"{LOG_DIR}/install_software.log"
-    benchmark: f"{LOG_DIR}/install_software.benchmark"
+    log: f"{INSTALL_LOG}/install_software.log"
+    benchmark: f"{INSTALL_LOG}/install_software.benchmark"
     shell: """
 	MakeNodeGraph.py -h
     """
