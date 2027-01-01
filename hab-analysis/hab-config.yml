@@ -3,8 +3,6 @@
 # root; this file adds the samples and queries. Run from the repo root:
 #
 #   snakemake --configfile hab-analysis/hab-config.yml      # every tool
-#   snakemake sourmash_protein sourmash mash metagraph blastn tblastx \
-#       --configfile hab-analysis/hab-config.yml            # all but cmash
 #
 # Paths are relative to the repo root. Fetch the reads first with
 # hab-analysis/fetch-data.py.

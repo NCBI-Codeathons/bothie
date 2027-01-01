@@ -131,7 +131,7 @@ same reads.
 | --- | --- | --- | --- |
 | `mash` | 98.32% identity, 592/1000 shared hashes, p=0 | 80.03% identity, **1/1000** shared hashes, p=6.1e-08 | no hit |
 | `cmash` | 70.00% of query hashes, 350 shared | no hit | no hit |
-| `metagraph` | label matched, 35,798 k-mer matches | no label matched | no label matched |
+| `metagraph` | label matched | no label matched | no label matched |
 | `blastn` | 500 alignments over 402 reads, 27.3% of query | 0 alignments | 0 alignments |
 | `tblastx` | 3,135 alignments ≥ 50 of 3,978, 37.4% of query | 2 alignments ≥ 50 of 620, 0.4% of query | 0 alignments ≥ 50 of 428 |
 

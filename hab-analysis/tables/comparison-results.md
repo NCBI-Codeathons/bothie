@@ -11,10 +11,10 @@ microcystin synthetase (mcy) cluster of Microcystis aeruginosa PCC 7806, GenBank
 | `sourmash-protein` | all4 | containment | 67.57% of query k-mers | found | yes |
 | `sourmash` | all4 | containment | 55.74% of query k-mers | found | yes |
 | `mash` | all4 | screen identity | 98.32% identity, 592/1000 hashes, p=0 | found | yes |
-| `cmash` | all4 | containment index | 350.0, 0.7 | found | yes |
+| `cmash` | all4 | containment index | 70.00% of query hashes, 350 shared | found | yes |
 | `metagraph` | all4 | labels matched | all4.fa matched | found | yes |
-| `blastn` | all4 | HSPs (bitscore >= 50) | 500 of 500; 27.3% of query covered | found | yes |
-| `tblastx` | all4 | HSPs (bitscore >= 50) | 3,135 of 3,978; 37.4% of query covered | found | yes |
+| `blastn` | all4 | local alignments (bitscore >= 50) | 500 of 500; 27.3% of query covered | found | yes |
+| `tblastx` | all4 | local alignments (bitscore >= 50) | 3,135 of 3,978; 37.4% of query covered | found | yes |
 
 ## sars_cov2 — negative (biological)
 
@@ -27,8 +27,8 @@ SARS-CoV-2, NC_045512.2 -- a real genome, with real sequence complexity, that ha
 | `mash` | all4 | screen identity | 80.03% identity, 1/1000 hashes, p=6.0687e-08 | found | NO |
 | `cmash` | all4 | containment index | no hit | not found | yes |
 | `metagraph` | all4 | labels matched | none | not found | yes |
-| `blastn` | all4 | HSPs (bitscore >= 50) | 0 of 0; 0.0% of query | not found | yes |
-| `tblastx` | all4 | HSPs (bitscore >= 50) | 2 of 620; 0.4% of query covered | found | NO |
+| `blastn` | all4 | local alignments (bitscore >= 50) | 0 of 0; 0.0% of query | not found | yes |
+| `tblastx` | all4 | local alignments (bitscore >= 50) | 2 of 620; 0.4% of query covered | found | NO |
 
 ## random_10kb — negative (technical)
 
@@ -41,8 +41,8 @@ SARS-CoV-2, NC_045512.2 -- a real genome, with real sequence complexity, that ha
 | `mash` | all4 | screen identity | no hit | not found | yes |
 | `cmash` | all4 | containment index | no hit | not found | yes |
 | `metagraph` | all4 | labels matched | none | not found | yes |
-| `blastn` | all4 | HSPs (bitscore >= 50) | 0 of 0; 0.0% of query | not found | yes |
-| `tblastx` | all4 | HSPs (bitscore >= 50) | 0 of 428; 0.0% of query covered | not found | yes |
+| `blastn` | all4 | local alignments (bitscore >= 50) | 0 of 0; 0.0% of query | not found | yes |
+| `tblastx` | all4 | local alignments (bitscore >= 50) | 0 of 428; 0.0% of query covered | not found | yes |
 
 ## Verdicts that are wrong
 
